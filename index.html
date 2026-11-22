@@ -13,12 +13,20 @@
 <div id="stage"></div>
 
 <div id="hud" class="hidden">
+  <div id="coopHud" class="hidden">
+    <div id="coopPill"></div>
+    <div id="coopTeam"></div>
+  </div>
   <div id="top">
     <div id="cpbar"></div>
     <div id="objective"></div>
     <div id="compass"></div>
   </div>
   <div id="sideStats"><div>City burned <b id="burnPct">0%</b></div><div>Troops <span id="troops"></span></div><div id="fps"></div></div>
+  <div id="threats"></div>
+  <div id="barrage" class="hidden"><div class="bt">⚠ INCOMING ARTILLERY</div><div class="bs" id="barrageSub"></div></div>
+  <div id="alertEdge"></div>
+  <div id="xpPops"></div>
   <div id="cross"><i></i><i></i><i></i><i></i></div>
   <div id="hitmark"></div>
   <div id="msgs"></div>
@@ -26,6 +34,7 @@
   <div id="prog" class="hidden"><div id="progLabel"></div><div class="bar"><div id="progFill"></div></div></div>
   <div id="bl">
     <div id="hpbar"><div id="hpfill"></div><span id="hpnum">100</span></div>
+    <div id="xpbar"><span id="lvl">LV 1</span><div class="bar"><div id="xpfill"></div></div><small id="xpnext"></small></div>
   </div>
   <div id="br">
     <div id="wsel"><div class="on">1 Rifle</div><div>2 Flame</div><div>3 Launcher</div></div>
@@ -56,12 +65,34 @@
     <h1>SIEGE <span>OF</span> ASH</h1>
     <p class="tag">Storm the city. Take the checkpoints. Burn it all down.</p>
     <button id="play">STORM THE CITY</button>
+    <div id="menuProg"></div>
+    <div id="coopMenu">
+      <button id="coopHost" class="coop-btn">HOST CO-OP (2–4P)</button>
+      <div class="coop-join-row">
+        <input id="coopCodeIn" placeholder="ROOM CODE" maxlength="8" autocomplete="off">
+        <button id="coopJoin" class="coop-btn sec">JOIN</button>
+      </div>
+    </div>
+    <div id="coopLobby" class="hidden">
+      <div id="coopStatus">Opening room…</div>
+      <div class="coop-link-row">
+        <input id="coopLink" readonly>
+        <button id="coopCopy" class="coop-btn sec">COPY LINK</button>
+      </div>
+      <div id="coopRoster"></div>
+      <div class="coop-actions">
+        <button id="coopStart" class="coop-btn">LAUNCH CO-OP (1/4)</button>
+        <button id="coopLeave" class="coop-btn sec">LEAVE</button>
+      </div>
+    </div>
     <div class="controls">
       <div><kbd>WASD</kbd> move · <kbd>Shift</kbd> sprint · <kbd>Space</kbd> jump · <kbd>Mouse</kbd> aim/fire</div>
       <div><kbd>1</kbd> rifle · <kbd>2</kbd> flamethrower · <kbd>3</kbd> grenade launcher · <kbd>R</kbd> reload</div>
       <div><kbd>4</kbd>/<kbd>T</kbd> airstrike — <b>you fly the jet</b> (LMB bombs, RMB missiles)</div>
-      <div><kbd>M</kbd> map — click to command squads · <kbd>E</kbd> (hold) revive allies</div>
-      <div>No lives: when you go down, nearby allies run over to revive you. Bleed out (10s) or hold <kbd>Space</kbd> to respawn at your latest checkpoint.</div>
+      <div><kbd>M</kbd> map — click to command squads · <kbd>E</kbd> (hold) revive allies &amp; teammates</div>
+      <div>No lives: when you go down, nearby allies or co-op teammates can revive you. Bleed out (10s) or hold <kbd>Space</kbd> to respawn at your latest checkpoint.</div>
+      <div><b style="color:#ff7a6a">Enemy heavy weapons:</b> tanks (red laser = cannon about to fire; use grenades or the jet) and artillery barrages (red circles + siren — move out!). Grab <b style="color:#ff6a6a">medkits</b> for health.</div>
+      <div>Earn XP for kills, captures, burning buildings and revives → level up for permanent upgrades.</div>
       <div class="dim">Stand in an enemy checkpoint with more allies than enemies to capture it. Green beams = restock.</div>
     </div>
   </div>
@@ -82,6 +113,7 @@
     <button class="tbtn" id="tJet">✈</button>
   </div>
 </div>
+<script src="vendor/peerjs.min.js"></script>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

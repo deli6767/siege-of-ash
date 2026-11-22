@@ -2,6 +2,7 @@
 // Everything in the game has a procedural fallback; if a file fails to load, the fallback stays.
 import * as THREE from 'three';
 import { audio } from './audio.js';
+import { loadModels } from './models.js';
 
 const img = src => new Promise(res => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
 
@@ -11,11 +12,12 @@ export async function loadAssets(G) {
   G.assetManifest = man; G.assetsLoaded = [];
   const B = 'assets/';
   if (man.audio) { audio.registerSamples(man.audio, B); G.assetsLoaded.push('audio'); }
+  G.modelsReady = loadModels(G, man, B).catch(e => console.warn('models', e && e.message));
   const T = man.textures || {}, S = man.sprites || {}, U = man.ui || {}, W = G.world;
   const tex = (i, rep = 1) => { const t = new THREE.Texture(i); t.needsUpdate = true; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.repeat.set(rep, rep); t.anisotropy = 4; return t; };
   // ground / streets / rubble
   const [gi, si, ri] = await Promise.all([T.ground && img(B + T.ground), T.street && img(B + T.street), T.rubble && img(B + T.rubble)]);
-  if (gi) { const m = W.groundMesh.material; m.map = tex(gi, 90); m.color.set(0x9a8f80); m.needsUpdate = true; G.assetsLoaded.push('ground'); }
+  if (gi) { const m = W.groundMesh.material; m.map = tex(gi, 90); m.color.set(0xc4b8a4); m.needsUpdate = true; G.assetsLoaded.push('ground'); }
   if (si) { W.setStreetImage(si); G.assetsLoaded.push('street'); }
   if (ri) { W.rubbleMat.map = tex(ri, 1); W.rubbleMat.color.set(0x8a8078); W.rubbleMat.needsUpdate = true; G.assetsLoaded.push('rubble'); }
   // building facades: Greg's wall texture + our window overlay, plus a burnt variant swapped in as buildings char

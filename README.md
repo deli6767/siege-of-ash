@@ -1,15 +1,15 @@
-# Siege of Ash (v0.1, first playable)
+# Siege of Ash (v0.3 — v2 features + online co-op)
 
 Browser FPS for Delon. Storm a walled city with your own army, take the enemy checkpoints, burn the city down, and destroy the KEEP. three.js r170 (vendored), no build step, no server code.
 
-Built by **Smith**. Art and sound pack by **Greg** (`assets/`, copied from `/workspace/siege-assets`).
+Built by **Smith**. Art and sound pack by **Greg** (`assets/`, copied from `/workspace/siege-assets`). Online co-op module by **Hoppy** (`js/net-coop.js`, `vendor/peerjs.min.js`, `tests/coop.cjs`, copied from `/workspace/siege-coop` and extended for v2).
 
 ## Run it
 ```bash
 cd siege-of-ash && python3 -m http.server 8812   # any static server works
 # open http://localhost:8812/
 ```
-URL flags: `?quality=low` (fewer particles and smaller shadows, good for weak laptops and phones), `?touch` (force touch UI), `?strike=auto` (fallback airstrike: an autopilot jet carpet-bombs a marker instead of you flying it), `?mute`, `?seed=N` (a different city layout), `?test` (no pointer lock on start, used by the tests).
+URL flags: `?quality=low` (fewer particles and smaller shadows, good for weak laptops and phones), `?touch` (force touch UI), `?strike=auto` (fallback airstrike: an autopilot jet carpet-bombs a marker instead of you flying it), `?mute`, `?seed=N` (a different city layout), `?notanks` (no enemy tanks), `?fresh` (ignore saved progression for this session), `?test` (no pointer lock on start, fresh progression; used by the tests), `?transport=local` (co-op over BroadcastChannel between tabs of one browser, for testing).
 
 ## Controls
 | | Desktop | Phone |
@@ -17,18 +17,30 @@ URL flags: `?quality=low` (fewer particles and smaller shadows, good for weak la
 | Move / look | WASD + mouse (pointer lock), Shift sprint, Space jump | left stick / drag right side |
 | Weapons | 1 rifle · 2 flamethrower · 3 grenade launcher · Q or wheel to cycle · R reload | WPN, R |
 | Fire | LMB | FIRE |
-| Airstrike | 4 or T (60 s cooldown) | ✈ |
+| Airstrike | 4 or T (60 s cooldown, 42 s at LV 5) | ✈ |
 | Map / command | M; then 1 = all squads, 2/3/4 = Alpha/Bravo/Charlie, click = move/attack there, right-click = back to auto | MAP |
 | Revive | hold E next to a downed ally (1.6 s) | hold E |
 
 **Airstrike = you are the jet.** For about 22 s you fly over the city in a chase camera (V switches to cockpit view). Steer with the mouse or WASD, and hold Shift to boost. LMB drops bombs (a red ring on the ground shows where they will land) and RMB fires missiles at the crosshair. Bombs and missiles make huge explosions that kill troops, wreck buildings, and set them on fire. Your soldier is hidden and can't be hurt during the run. Press 4 to return early. When the run ends you're back on the ground.
 
+## What's new in v0.2
+- **Bigger, more detailed city.** It's a 12×13 street grid with ~350 buildings. Buildings have hip, gable, or flat roofs with parapets, water tanks, AC units, and chimneys, plus balconies, awnings, doors, and shop signs. The streets have parked and wrecked cars that burn out and cook off in big blasts, plus lamp posts, crates, sandbag walls at checkpoints, and fountain plazas. Building detail hides past ~160 m (LOD).
+- **Dynamic lighting.** The battle starts in bright daylight. As the city burns (and as time passes) the sky, fog, sun, and exposure shift toward an ashy, smoky dusk, and windows and street lamps come on.
+- **Harder enemies.** There are three kinds: riflemen, **elites** (170 HP, accurate, flank you), and **heavies** (300 HP, LMG bursts, slow). Enemies prioritise you, hunt you down within 90 m, and come toward your gunfire. Garrisons investigate shots near their post. Counter-attacks get bigger and reinforcements faster the more of the city you hold.
+- **Enemy TANKS.** The first one rolls out after ~70 s, then every 95 s, dropping to every 35 s deep in the campaign, with up to 3 alive at once. They drive the streets, crush allies, and shell you, your squads, and buildings. **Fair warning:** a red laser shows the gun aiming for 1.1 s before every shot, and the HUD shows a tank panel (count, distance, direction, HP, and "AIMING AT YOU!") plus ▣ compass and map markers. Rifle fire does 10% damage. Grenades and the jet do 130%. A destroyed tank chars, pops its turret, and burns.
+- **Enemy ARTILLERY BARRAGES.** Every ~50 s (down to ~30 s late game) the barrage hits you (60%) or an allied checkpoint or squad. The chain goes: red target circles + siren → rocket launch → an incoming scream at each impact point 2.5 s before it lands → 3–6 big explosions that set buildings on fire. You get a big "INCOMING ARTILLERY" banner, a countdown, and a red screen edge.
+- **Medkits.** White and red crates with a glow at every checkpoint, plaza, and restock. They heal 50 and respawn after 45 s. Elites and heavies often drop one.
+- **Progression.** You earn XP for kills (+10, +25 elite, +40 heavy, +5 headshot), captures (+100), buildings you burn down (+15), the keep (+500), tanks (+150), revives (+30), and victory (+300). There are 10 levels with permanent upgrades, saved in localStorage: LV2 rifle +20% damage · LV3 125 max HP · LV4 flamethrower range +30% · LV5 airstrike cooldown 42 s · LV6 8-round grenade drum + bigger blasts · LV7 +8 allied soldiers · LV8 40-round rifle mags · LV9 30 s airstrike · LV10 full-heal medkits + faster regen. XP and level show on the HUD and the menu.
+- **Missiles you can see.** Missiles are big white bodies with glowing red tips, fins, an exhaust flame, and a thick bright smoke ribbon.
+- **Greg's 3D models.** Skinned GLB soldiers (with idle, walk, run, shoot, and downed clips) replace the box figures for the nearest ~10 allies and ~10 enemies. The rest stay instanced so the draw-call budget holds. Elites and heavies are recoloured, and tracers come from the rifle tip. The jet is Greg's GLB, with an afterburner on boost and missiles that vanish from their pylons as they fire and re-arm. The tank is Greg's GLB, with a turret that traverses, a gun that elevates (−8°..+20°), and shells, flash, and smoke from `barrel_tip`. The wheels run the `drive` clip at speed/2.32, the barrel recoils, and destroyed tanks are generated in code.
+- **Greg's new sounds.** The jet engine loop plays through a positional panner (ref 20 m) with pitch following throttle. There's also jet boost, bomb whistle, missile launch and flyby, a positional tank engine per tank (ref 12 m) and cannon (ref 25 m), and the siren loop, barrage launch, and positional incoming screams. The battle music fades into victory or defeat stings. Every sound still has a synth fallback.
+
 ## Rules
-- **Checkpoints** (★ Camp, A Market, B Mill, C Foundry, D Chapel, E Barracks, F Keep Gate). A side captures a zone by having more soldiers inside it than the other side; you count as 2. The capture bar fills faster when you outnumber them by more. Captured checkpoints become your army's forward spawn, and the one you captured most recently is your respawn point. The enemy counter-attacks about every 40–55 s and can take zones back.
-- **The KEEP** only takes 25% damage until you hold the Keep Gate (F).
+- **Checkpoints** (★ Camp, A Market, B Mill, C Foundry, D Square, E Chapel, F Docks, G Barracks, H Keep Gate). A side captures a zone by having more soldiers inside it than the other side; you count as 2. The capture bar fills faster when you outnumber them by more. Captured checkpoints become your army's forward spawn, and the one you captured most recently is your respawn point. The enemy counter-attacks every ~25–45 s (faster the more you hold) and can take zones back.
+- **The KEEP** only takes 25% damage until you hold the Keep Gate (H).
 - **No lives.** When you go down, you drop into a downed state. The nearest allied bot within 30 m runs over and holds to revive you (1.6 s, and your bleed-out pauses while it works). If nobody gets to you within 10 s, or you hold Space (or JMP on a phone) to give up early, you respawn at the checkpoint you captured most recently, or at the Camp.
 - **Win:** destroy the keep, or hold every checkpoint. **Lose:** only when every checkpoint, the Camp included, falls.
-- **Armies:** up to 36 allies vs 40 enemies at a time, with reinforcements every ~6 s. Allies are split into 3 squads. Some enemies are grenadiers.
+- **Armies:** up to 36 allies (44 at LV 7) vs 44 enemies at a time. Allies are split into 3 squads. Enemies are riflemen, elites, heavies, and grenadiers, plus tanks and artillery.
 - **Fire:** buildings have HP and heat. The flamethrower adds heat fast. Grenades, bombs, missiles, and red barrels add heat plus blast damage. Past the heat threshold a building catches fire, burns down its HP, chars (it switches to Greg's burnt texture), and collapses into smoking rubble. Collapses crush anyone next to them. Fire spreads to neighbours across alleys, and embers sometimes jump across streets.
 - **Restock** (green beams): refills ammo, fuel, and health. Each beam has a 20 s cooldown.
 - Health regenerates 5 s after you last took damage.
@@ -36,12 +48,15 @@ URL flags: `?quality=low` (fewer particles and smaller shadows, good for weak la
 ## Code map (`js/`)
 | File | What it owns |
 |---|---|
-| `main.js` | renderer/scene/lights/sky, **game state `G`**, input, camera, view-models, checkpoint capture, win/lose, main loop, test hooks (`window.__soa`) |
-| `world.js` | city generation (9×10 street grid, ~175 buildings, keep), spatial grid, raycast/pushOut collision, nav graph + A*, checkpoints, restocks, barrels, facade compositing |
+| `main.js` | renderer/scene/lights/sky, dynamic day→dusk lighting, **game state `G`**, input, camera, view-models, checkpoint capture, win/lose, main loop, test hooks (`window.__soa`) |
+| `world.js` | city generation (12×13 street grid, ~350 detailed buildings, keep, cars/lamps/crates/sandbags, medkits, LOD), spatial grid, raycast/pushOut collision, nav graph + A*, checkpoints, restocks, barrels, facade compositing |
 | `fire.js` | building damage → heat → ignite → spread → collapse; fire point-light pool |
-| `units.js` | soldier data (`makeUnit`), AI (`Army`: spawn, objectives, targeting, cover-strafe, grenades), instanced soldier renderer (~20 draw calls for 80 soldiers) |
-| `combat.js` | hitscan, explosions, projectiles (grenades, bombs, missiles, enemy grenades), damage |
-| `player.js` | player data, movement, the three weapons, revive, restock |
+| `units.js` | soldier data (`makeUnit`, kinds rifle/elite/heavy), AI (`Army`: spawn, pressure scaling, hunting, flanking, noise, counter-attacks, barrage scheduling), instanced soldier renderer (~20 draw calls for 80 soldiers) |
+| `combat.js` | hitscan, explosions, projectiles (grenades, bombs, missiles, tank shells, enemy grenades), artillery barrages, damage |
+| `tanks.js` | enemy tanks: spawning, street driving, crushing, turret/barrel aim with laser warning, cannon, damage multipliers, destroyed state, Greg's tank GLB |
+| `models.js` | GLTFLoader for Greg's GLBs: hero-LOD skinned soldiers (SkeletonUtils.clone + one AnimationMixer each), jet, tank |
+| `progression.js` | XP, levels, unlocks (localStorage) |
+| `player.js` | player data, `updatePlayer(p, dt, inp, isLocal)` for any player (host simulates remote players too), the three weapons, revive (allies and teammates), restock |
 | `jet.js` | the airstrike jet: flight model, bombs, missiles, chase/cockpit camera, bomb-impact reticle, `?strike=auto` fallback |
 | `map.js` | M-key tactical map and squad orders |
 | `hud.js` | DOM HUD (checkpoint bar, compass, ammo, health, capture/revive bars, jet HUD) |
@@ -49,30 +64,42 @@ URL flags: `?quality=low` (fewer particles and smaller shadows, good for weak la
 | `audio.js` | WebAudio synth for every sound + sample playback (`play`, `sampleLoop`). The synth is the fallback when a sample is missing or fails |
 | `assets.js` | loads `assets/manifest.json` (Greg's pack) and wires textures, atlases, UI icons, and sounds |
 | `touch.js` | phone controls |
+| `net-coop.js` | online co-op (Hoppy, extended): PeerJS / BroadcastChannel transports, lobby, host snapshots + FX events, client prediction/interpolation, per-player jets, remote revives, co-op HUD |
 
 ### For Greg (assets)
 - `assets/manifest.json` is the only list the game reads. Swap or add files there. Remove an entry and the game falls back to the procedural version for it. Nothing outside the manifest is requested, so there are no 404s.
 - Sound keys: `rifle`, `reload`, `launcher`, `explosion`, `explosionLarge`, `collapse`, `pickup`, `capture`, `allyDown`, `revive`, `flameStart`/`flameLoop`/`flameEnd`, `fireLoop` (volume follows distance to the nearest fire), `step`, `music`. Arrays mean a random variant per play.
-- Not wired yet, so no file exists for these: a jet engine loop (synth for now), a bomb whistle, a missile launch, enemy voice barks, and a soldier model or textures (soldiers are low-poly boxes).
+- Batch 2 and 3 keys: `jetLoop`, `jetBoost`, `bombWhistle`, `missileLaunch`, `missileFlyby`, `victory`, `defeat`, `tankLoop`, `cannon`, `barrageLaunch`, `incoming`, `siren`. Models: `models.soldierAlly`, `soldierEnemy`, `jet`, `tank`.
+- Still unwired, because no file exists yet: enemy voice barks.
 - Facades are your wall texture (4 world units per tile) with our window grid drawn on top. The matching burnt texture swaps in when a building is 45% charred.
 
-## Co-op plan (next step; not built yet)
-Everything that matters is plain data on `G`: `G.units[]`, the `G.world.buildings[]` fields `{hp, heat, burning, fire, collapsed}`, `G.world.cps[]` `{owner, prog}`, `G.squadOrders`, and `G.players` (the local player is `G.players.local`). The plan is host-authoritative over PeerJS, like FPS Chess:
-1. The host runs the full sim. Clients send input and aim at 30 Hz. They also send shoot, flame, grenade, and strike events.
-2. The host broadcasts snapshots at 10–15 Hz: unit positions and states, building deltas, checkpoint states, projectiles, and explosion events. Clients interpolate between them.
-3. Remote players get rendered with the soldier instancer (add a 'friend' colour). Revive already works on downed units, so a downed friend becomes a revivable entity.
-4. Downed state, bleed-out and respawn are per player (an ally or a friend can revive you). "All checkpoints lost" stays a shared loss.
+## Online co-op (2–4 players)
+1. On the menu, click **HOST CO-OP (2–4P)**. You get a room code and an invite link (`…/#room=CODE`); **COPY LINK** and send it.
+2. Friends open the link (or type the code and click **JOIN**). Everyone appears in the lobby roster in their slot colour (yellow, cyan, green, purple).
+3. The host clicks **LAUNCH CO-OP**. Late joiners drop straight into a running match.
+
+How it works: PeerJS WebRTC, star topology. The **host runs the whole simulation** (armies, tanks, barrages, fire, checkpoints). Clients send input at ~30 Hz and predict their own movement, and the host sends snapshots at 15 Hz plus FX events. Snapshots carry players, units, buildings, checkpoints, orders, projectiles, tanks, medkits, and squad level. Events cover gunfire, explosions, barrages, cannon shots, XP awards, and messages.
+- Teammates are drawn as soldiers tinted in their slot colour, with a big coloured marker. They show on the compass and the M map (✚ when downed, ✈ in a jet). The co-op panel (top left) lists everyone's HP or state, plus the room, the squad level, and ping.
+- **Revive each other:** hold E next to a downed teammate. AI allies also run to downed players. Bleed-out, give up (Space), and respawn work per player.
+- **Airstrikes are per player:** every player can fly their own jet at the same time, and the other players see it.
+- **Map orders** from clients go to the host, so every squad order is shared.
+- **Heavy weapons in co-op:** tanks and barrages target whichever player is nearest (60% of barrages land on a random player). A barrage on a teammate shows its circles to everyone and is labelled with their name. It only says "YOUR POSITION" for the target.
+- **XP is squad-wide:** the host awards XP and every award reaches every player's saved profile. Gameplay unlocks in a co-op match (max HP, mags, airstrike timers, …) follow the **host's** level, shown as "SQUAD LV" on the co-op panel.
+- Same browser, multiple tabs (no network): add `?transport=local`, e.g. `http://localhost:8812/?transport=local`, then host in one tab and open the invite link in others.
+- PeerJS uses the public PeerJS cloud broker plus Google and Twilio STUN. There is no TURN server, so some strict NATs or corporate networks won't connect.
 
 ## Tests
 ```bash
 python3 -m http.server 8812 &   # from this folder
 node tests/smoke.cjs            # headless Chrome (SwiftShader), writes shots/*.png
+node tests/coop.cjs             # 3 tabs over ?transport=local + a PeerJS sanity check, writes shots/coop_*.png
 ```
-The smoke test covers loading with zero console errors and zero failed requests, both armies spawning, the asset pack wiring, rifle fire and hits, reload, the flamethrower igniting and damaging a building, fire spreading, a collapse, a grenade explosion damaging a building, checkpoint capture plus respawn moving there, the player going down and an allied bot reviving them, giving up with Space or bleeding out and respawning at the most recently captured checkpoint, ally down and E-revive, restock, opening the map and ordering a squad, the jet run (bombs, missiles, explosions, return to the soldier, cooldown), the keep falling into a victory, and the phone touch UI.
+The co-op test checks room creation and the invite link, 3-player lobby, launch, client movement and shooting through the host, building fire and collapse sync, shared checkpoint capture, host↔guest revives, simultaneous per-player jets and bombs, **tank spawn, movement and destruction sync, a barrage on a guest (rings, label, banner, shells land), squad XP and level sync, medkit sync, identical campaign state on all tabs**, the PeerJS transport, and zero console errors across tabs.
+The smoke test covers loading with zero console errors and zero failed requests, Greg's GLB soldiers, jet and tank plus their sounds, elites and heavies, the noise AI, medkits, a tank aiming, firing, shrugging off rifle fire and dying to grenades, an artillery barrage (circles, banner, siren chain, explosions igniting buildings), XP and level unlocks, day-to-dusk lighting, the victory sting, both armies spawning, the asset pack wiring, rifle fire and hits, reload, the flamethrower igniting and damaging a building, fire spreading, a collapse, a grenade explosion damaging a building, checkpoint capture plus respawn moving there, the player going down and an allied bot reviving them, giving up with Space or bleeding out and respawning at the most recently captured checkpoint, ally down and E-revive, restock, opening the map and ordering a squad, the jet run (bombs, missiles, explosions, return to the soldier, cooldown), the keep falling into a victory, and the phone touch UI.
 
 ## Known gaps / TODO
-- Single player only (see Co-op plan). No save.
-- Soldiers are low-poly box figures with simple leg swing. They have no cover system beyond strafing, and the nav is a street-graph A*.
+- Co-op has no host migration: if the host leaves, the match ends for everyone. There's no TURN relay. Clients only predict their own movement; everything else is host-authoritative with ~70 ms snapshot spacing plus network latency. Only progression is saved.
+- Only the nearest ~20 soldiers use the skinned models, and the far ones are box figures. There's no cover system beyond strafing, and the nav is a street-graph A*. Tanks use the same street graph and can't enter rubble-free alleys.
 - Building interiors aren't enterable. Rubble doesn't block movement.
-- Balance is a first pass. The enemy cap is 40 and reinforcements are endless while the keep stands.
-- Performance: headless SwiftShader does about 20 fps at 1280×720. A real GPU should be much faster. Use `?quality=low` on phones.
+- Balance is a first pass (tanks 900 HP, barrages 140 dmg / 10 m). Enemy reinforcements are endless while the keep stands.
+- Performance: headless SwiftShader does about 5–25 fps at 1280×720 (~1000 draw calls in the city). A real GPU should be much faster. Use `?quality=low` on phones.

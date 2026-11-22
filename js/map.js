@@ -18,11 +18,13 @@ export class TacMap {
   }
   select(i) { this.sel = i; this.buttons.forEach(b => b.classList.toggle('on', +b.dataset.i === i)); }
   order(x, z) {
-    const G = this.G, list = this.sel < 0 ? [0, 1, 2] : [this.sel];
+    const G = this.G;
+    if (G.coop?.isClient) { G.coop.clientOrder(this.sel, x, z); G.msg(`${this.sel < 0 ? 'All squads' : SQUADS[this.sel]}: order sent to host`, 'good'); G.audio.tone({ type: 'square', f: 880, dur: 0.06, vol: 0.12 }); return; }
+    const list = this.sel < 0 ? [0, 1, 2] : [this.sel];
     for (const s of list) { G.squadOrders[s] = { x, z, t: G.t }; for (const u of G.units) if (u.team === 'ally' && u.squad === s) u.objT = 0; }
     G.msg(`${this.sel < 0 ? 'All squads' : SQUADS[this.sel]}: move/attack ordered`, 'good'); G.audio.tone({ type: 'square', f: 880, dur: 0.06, vol: 0.12 });
   }
-  clear() { const G = this.G, list = this.sel < 0 ? [0, 1, 2] : [this.sel]; for (const s of list) G.squadOrders[s] = null; for (const u of G.units) if (u.team === 'ally') u.objT = 0; G.msg('Squads on auto: capture nearest checkpoint', 'small'); }
+  clear() { const G = this.G; if (G.coop?.isClient) { G.coop.clientClearOrders(this.sel); return; } const list = this.sel < 0 ? [0, 1, 2] : [this.sel]; for (const s of list) G.squadOrders[s] = null; for (const u of G.units) if (u.team === 'ally') u.objT = 0; G.msg('Squads on auto: capture nearest checkpoint', 'small'); }
   layout() {
     const W = innerWidth, H = innerHeight, bw = BOUNDS.x1 - BOUNDS.x0, bh = BOUNDS.z1 - BOUNDS.z0;
     const s = Math.min((W - 40) / bw, (H - 120) / bh); this.s = s; this.cv.width = Math.round(bw * s); this.cv.height = Math.round(bh * s);
@@ -49,6 +51,10 @@ export class TacMap {
       c.fillStyle = '#fff'; c.font = `bold ${Math.max(11, 12 * s)}px system-ui`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(cp.letter, x, y);
       c.font = '11px system-ui'; c.fillStyle = '#ddd'; c.fillText(cp.name, x, y + 9 * s + 18);
     }
+    // medkits, artillery target circles, enemy tanks
+    for (const k of W.medkits || []) { if (!k.alive) continue; const [x, y] = this.toScreen(k.x, k.z); c.fillStyle = '#fff'; c.fillRect(x - 3, y - 3, 6, 6); c.fillStyle = '#e02020'; c.fillRect(x - 1, y - 3, 2, 6); c.fillRect(x - 3, y - 1, 6, 2); }
+    for (const m of G.combat.mortars) { if (m.car) continue; const [x, y] = this.toScreen(m.at.x, m.at.z); c.strokeStyle = `rgba(255,40,20,${0.5 + 0.5 * Math.abs(Math.sin(G.t * 10))})`; c.lineWidth = 2; c.beginPath(); c.arc(x, y, 10 * this.s * 0.9, 0, 7); c.stroke(); }
+    if (G.tanks) for (const t of G.tanks.list) { const [x, y] = this.toScreen(t.x, t.z); c.save(); c.translate(x, y); c.rotate(-t.yaw); c.fillStyle = t.alive ? '#ff3b30' : '#553330'; c.fillRect(-5, -7, 10, 14); c.fillStyle = '#200'; c.fillRect(-1, -12, 2, 8); c.restore(); }
     for (const u of G.units) {
       if (u.state === 'dead') continue; const [x, y] = this.toScreen(u.x, u.z);
       c.fillStyle = u.state === 'downed' ? '#ffcc00' : u.team === 'ally' ? ['#7fb8ff', '#8fffd0', '#d0a0ff'][u.squad] : '#ff5a4a';
@@ -62,8 +68,14 @@ export class TacMap {
       c.fillStyle = col; c.beginPath(); c.moveTo(x, y); c.lineTo(x, y - 16); c.lineTo(x + 11, y - 12); c.lineTo(x, y - 8); c.fill(); c.fillRect(x - 1, y - 16, 2, 16);
       c.font = 'bold 11px system-ui'; c.textAlign = 'left'; c.fillText(n, x + 4, y + 10);
     });
+    // co-op teammates (slot colours; ✚ when downed)
+    if (G.coop?.active) for (const o of Object.values(G.players)) {
+      if (o.id === G.coop.myId) continue; const jt = o.mode === 'jet' && o.jet, [ox, oy] = this.toScreen(jt ? o.jet.x : o.x, jt ? o.jet.z : o.z), col = G.coop.slotColor(o.slot);
+      c.save(); c.translate(ox, oy); c.rotate(-(jt ? o.jet.yaw : o.yaw)); c.fillStyle = col; c.strokeStyle = '#000'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(0, -9); c.lineTo(6, 6); c.lineTo(0, 3); c.lineTo(-6, 6); c.closePath(); c.fill(); c.stroke(); c.restore();
+      c.fillStyle = col; c.font = 'bold 11px system-ui'; c.textAlign = 'center'; c.fillText((o.downed ? '✚ ' : jt ? '✈ ' : '') + o.name, ox, oy - 12);
+    }
     // player
-    const p = G.player, [px, py] = this.toScreen(p.x, p.z);
+    const p = G.player, [px, py] = this.toScreen(G.mode === 'jet' ? G.jet.s.x : p.x, G.mode === 'jet' ? G.jet.s.z : p.z);
     c.save(); c.translate(px, py); c.rotate(-p.yaw); c.fillStyle = '#fff'; c.beginPath(); c.moveTo(0, -9); c.lineTo(6, 6); c.lineTo(0, 3); c.lineTo(-6, 6); c.closePath(); c.fill(); c.restore();
     const [kx, ky] = this.toScreen(KEEP_POS.x, KEEP_POS.z); c.fillStyle = '#fff'; c.font = 'bold 12px system-ui'; c.textAlign = 'center'; c.fillText(W.keep.collapsed ? 'KEEP (DESTROYED)' : 'THE KEEP', kx, ky - 30 * s);
     // legend

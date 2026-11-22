@@ -8,14 +8,15 @@ const LIT_EMIS = new THREE.Color(1, 0.75, 0.45);
 export const IGNITE = 30;
 
 export function damageBuilding(G, b, dmg, heat = 0, src = 'player') {
-  if (b.collapsed || b.static) return;
+  if (b.collapsed || b.static || G.coop?.isClient) return; // co-op: the host owns building damage
   if (b.isKeep && G.keepShield) { dmg *= 0.25; heat *= 0.4; }
   b.hp -= dmg; b.heat += heat; b.lastHitBy = src;
   if (!b.burning && b.heat >= IGNITE) ignite(G, b);
   if (b.hp <= 0) collapse(G, b);
 }
-export function ignite(G, b) {
-  if (b.burning || b.collapsed) return;
+export function ignite(G, b, heatAdd = 0) { // (heatAdd kept for co-op API compatibility)
+  if (!b || b.burning || b.collapsed || G.coop?.isClient) return;
+  if (heatAdd) b.heat = Math.max(b.heat, IGNITE) + heatAdd;
   b.burning = true; b.fire = Math.max(b.fire, 0.15); G.stats.ignited++;
   if (b.isKeep) G.msg('THE KEEP IS ON FIRE!', 'big');
 }
@@ -36,15 +37,16 @@ export function collapse(G, b) {
     r.position.set(b.x + rand(-b.w / 2.3, b.w / 2.3), s * 0.25, b.z + rand(-b.d / 2.3, b.d / 2.3)); r.rotation.set(rand(-0.4, 0.4), rand(0, 3), rand(-0.4, 0.4)); r.castShadow = r.receiveShadow = true; rub.add(r);
   }
   rub.visible = false; G.scene.add(rub); b.rubble = rub; fx.clearHolesNear(b.boxes[0]);
+  if (G.coop?.isClient) return; // visuals only on co-op clients; damage, XP and win checks happen on the host
   // crush soldiers nearby
   for (const u of G.units) if (u.state !== 'dead' && boxDistXZ(u.x, u.z, b.boxes[0]) < 2) G.combat.damageUnit(u, 300, 'crush');
-  const p = G.player; if (G.mode === 'play' && boxDistXZ(p.x, p.z, b.boxes[0]) < 1.5) G.combat.damagePlayer(40, b.x, b.z);
-  if (b.lastHitBy === 'player' || b.lastHitBy === 'jet') G.stats.burnedByYou++;
+  for (const p of G.allPlayers()) if (G.onFoot(p) && boxDistXZ(p.x, p.z, b.boxes[0]) < 1.5) G.combat.damagePlayer(40, b.x, b.z, p);
+  if (b.lastHitBy === 'player' || b.lastHitBy === 'jet') { G.stats.burnedByYou++; G.prog?.add(b.isKeep ? 500 : 15, b.isKeep ? 'KEEP' : 'building'); }
   if (b.isKeep) G.msg('THE KEEP HAS FALLEN!', 'big'); else if (dist < 70) G.msg('Building collapsed', 'small');
   if (b.isKeep) G.onKeepDestroyed();
 }
 
-export function updateBuildings(G, dt) {
+export function updateBuildings(G, dt, visualOnly = false) {
   const { fx, world } = G, cam = G.camera.position, q = world.q;
   for (const b of world.buildings) {
     if (b.collapsed) {
@@ -57,7 +59,7 @@ export function updateBuildings(G, dt) {
       if (b.ember > 0) {
         b.ember -= dt; const k = b.ember / 22;
         // burning rubble keeps heating neighbours, so chains continue after a collapse
-        if (k > 0.35) for (const [n, w] of b.neighbors) if (!n.collapsed && !n.burning) { n.heat += 0.7 * w * 9 * dt * (0.5 + Math.random()); if (n.heat >= IGNITE) ignite(G, n); }
+        if (k > 0.35 && !visualOnly) for (const [n, w] of b.neighbors) if (!n.collapsed && !n.burning) { n.heat += 0.7 * w * 9 * dt * (0.5 + Math.random()); if (n.heat >= IGNITE) ignite(G, n); }
         if (Math.random() < dt * 14 * k * q) fx.fire(b.x + rand(-b.w / 2.5, b.w / 2.5), 1, b.z + rand(-b.d / 2.5, b.d / 2.5), 1.1, 2);
         if (Math.random() < dt * 4 * k * q) fx.smoke(b.x + rand(-b.w / 3, b.w / 3), 2, b.z + rand(-b.d / 3, b.d / 3), 1.4, 6);
       }
@@ -69,11 +71,11 @@ export function updateBuildings(G, dt) {
     }
     b.fire = Math.min(1, b.fire + dt * 0.09);
     const rate = b.isKeep ? 0.012 : 0.024;
-    b.hp -= b.maxHp * rate * b.fire * dt;
+    if (!visualOnly) b.hp -= b.maxHp * rate * b.fire * dt;
     b.char = Math.max(b.char, Math.min(1, 1.15 - b.hp / b.maxHp));
     // spread
-    for (const [n, w] of b.neighbors) if (!n.collapsed && !n.burning) { n.heat += b.fire * w * 9 * dt * (0.5 + Math.random()); if (n.heat >= 30) ignite(G, n); }
-    if (b.fire > 0.6 && Math.random() < dt * 0.012) { // ember jumps across streets
+    if (!visualOnly) for (const [n, w] of b.neighbors) if (!n.collapsed && !n.burning) { n.heat += b.fire * w * 9 * dt * (0.5 + Math.random()); if (n.heat >= 30) ignite(G, n); }
+    if (!visualOnly && b.fire > 0.6 && Math.random() < dt * 0.012) { // ember jumps across streets
       const cands = world.buildings.filter(o => !o.collapsed && !o.burning && Math.hypot(o.x - b.x, o.z - b.z) < 32);
       if (cands.length) { const o = cands[(Math.random() * cands.length) | 0]; o.heat += 40; if (o.heat >= 30) ignite(G, o); for (let i = 0; i < 6; i++) fx.ember(b.x, b.h, b.z); }
     }
@@ -99,7 +101,7 @@ export function updateBuildings(G, dt) {
       if (Math.random() < 0.28) fx.smoke(x, b.h + 1, z, 1 + b.fire * 0.8, 5 + b.fire * 3);
       if (Math.random() < 0.08) fx.ember(x, y, z);
     }
-    if (b.hp <= 0) collapse(G, b);
+    if (b.hp <= 0 && !visualOnly) collapse(G, b);
   }
 }
 

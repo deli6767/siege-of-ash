@@ -31,7 +31,7 @@ export const audio = {
   },
   play(name, vol = 1, rate = 1) {
     const a = this.samples[name]; if (!this.ok || !a || !a.length) return false;
-    const s = ctx.createBufferSource(); s.buffer = a[(Math.random() * a.length) | 0]; s.playbackRate.value = rate * (0.94 + Math.random() * 0.12);
+    const s = ctx.createBufferSource(); s.buffer = a[(Math.random() * a.length) | 0]; s.playbackRate.value = (name === 'victory' || name === 'defeat' || name === 'missileFlyby') ? rate : rate * (0.94 + Math.random() * 0.12);
     const g = ctx.createGain(); g.gain.value = vol; s.connect(g); g.connect(master); s.start(); return true;
   },
   get ok() { return !!ctx && !this.muted; },
@@ -84,8 +84,77 @@ export const audio = {
   },
   pickup() { if (this.play('pickup', 0.7)) return; [660, 880, 1100].forEach((f, i) => this.tone({ type: 'sine', f, dur: 0.12, vol: 0.2, delay: i * 0.07 })); },
   revive() { if (this.play('revive', 0.7)) return; [440, 554, 659, 880].forEach((f, i) => this.tone({ type: 'sine', f, dur: 0.18, vol: 0.22, delay: i * 0.08 })); },
-  bombDrop() { this.tone({ type: 'sine', f: 1400, f2: 300, dur: 1.0, vol: 0.12 }); },
-  missile() { this.noise({ dur: 0.6, type: 'bandpass', f: 1200, f2: 3000, q: 1, vol: 0.5 }); },
+  bombDrop() { if (this.play('bombWhistle', 0.55)) return; this.tone({ type: 'sine', f: 1400, f2: 300, dur: 1.0, vol: 0.12 }); },
+  missile() { if (this.play('missileLaunch', 0.8)) return; this.noise({ dur: 0.6, type: 'bandpass', f: 1200, f2: 3000, q: 1, vol: 0.5 }); },
+  // pre-panned stereo pass (plain, non-positional playback)
+  flyby(vol = 0.6) { const now = performance.now(); if (now - (this._fbT || 0) < 900) return; this._fbT = now; if (this.play('missileFlyby', vol)) return; this.noise({ dur: 1.4, type: 'bandpass', f: 2600, f2: 700, q: 2, vol: 0.25 * vol }); },
+  jetBoost() { if (this.play('jetBoost', 0.8)) return; this.noise({ dur: 1.2, type: 'lowpass', f: 300, f2: 2400, vol: 0.5 }); },
+  mortarWhistle(dist = 0) { const v = Math.max(0.1, 1 - dist / 90); if (this.play('bombWhistle', 0.45 * v, 1.25)) return; this.tone({ type: 'sine', f: 1800, f2: 500, dur: 1.1, vol: 0.1 * v }); },
+  // listener follows the camera so the positional jet loop pans/attenuates correctly
+  setListener(cam) {
+    if (!ctx) return; const L = ctx.listener, p = cam.position, f = this._f || (this._f = cam.position.clone()), u = this._u || (this._u = cam.position.clone());
+    cam.getWorldDirection(f); u.set(0, 1, 0).applyQuaternion(cam.quaternion);
+    if (L.positionX) { L.positionX.value = p.x; L.positionY.value = p.y; L.positionZ.value = p.z; L.forwardX.value = f.x; L.forwardY.value = f.y; L.forwardZ.value = f.z; L.upX.value = u.x; L.upY.value = u.y; L.upZ.value = u.z; }
+    else { L.setPosition(p.x, p.y, p.z); L.setOrientation(f.x, f.y, f.z, u.x, u.y, u.z); }
+  },
+  // jet engine loop: sample through a PannerNode (refDistance 20, like THREE.PositionalAudio.setRefDistance(20)); playbackRate follows throttle
+  jetEngine(level, throttle = 0.5, pos = null) {
+    const a = this.samples.jetLoop; if (!ctx) return false;
+    if (!a || !a.length) { this.loop('jet', level); return false; }
+    let J = loops.jetPos;
+    if (!J) { const s = ctx.createBufferSource(); s.buffer = a[0]; s.loop = true; const g = ctx.createGain(); g.gain.value = 0; const pn = ctx.createPanner(); pn.panningModel = 'HRTF'; pn.distanceModel = 'inverse'; pn.refDistance = 20; pn.rolloffFactor = 1; s.connect(g); g.connect(pn); pn.connect(master); s.start(); J = loops.jetPos = { s, g, pn }; }
+    if (pos) { if (J.pn.positionX) { J.pn.positionX.value = pos.x; J.pn.positionY.value = pos.y; J.pn.positionZ.value = pos.z; } else J.pn.setPosition(pos.x, pos.y, pos.z); }
+    J.s.playbackRate.setTargetAtTime(0.75 + throttle * 0.6, ctx.currentTime, 0.1);
+    J.g.gain.setTargetAtTime(this.muted ? 0 : level * 0.9, ctx.currentTime, 0.08); this.jetActive = level > 0; return true;
+  },
+  // ---- enemy heavy weapons (Greg's samples when present: tankLoop, cannon, barrageLaunch, incoming, siren)
+  // positional one-shot (like THREE.PositionalAudio, refDistance ref) — returns true if a sample played
+  playAt(name, pos, vol = 1, ref = 20, rate = 1) {
+    const a = this.samples[name]; if (!this.ok || !a || !a.length) return false;
+    const s = ctx.createBufferSource(); s.buffer = a[(Math.random() * a.length) | 0]; s.playbackRate.value = rate;
+    const g = ctx.createGain(); g.gain.value = vol; const pn = this.panner(ref); this.setPos(pn, pos);
+    s.connect(g); g.connect(pn); pn.connect(master); s.start(); return true;
+  },
+  panner(ref) { const pn = ctx.createPanner(); pn.panningModel = 'HRTF'; pn.distanceModel = 'inverse'; pn.refDistance = ref; pn.rolloffFactor = 1; return pn; },
+  setPos(pn, p) { if (pn.positionX) { pn.positionX.value = p.x; pn.positionY.value = p.y; pn.positionZ.value = p.z; } else pn.setPosition(p.x, p.y, p.z); },
+  // ---- barrage chain: siren (loop) -> launch (plain stereo) -> incoming screams (positional, 2.5 s before impact) -> explosionLarge
+  siren(on = true) {
+    if (!ctx) return; this.sirens = (this.sirens || 0) + (on ? 1 : 0);
+    if (this.sampleLoop('siren', on ? 0.45 : 0)) return;
+    if (!on) { if (this._sirenSynth) { const { o, g } = this._sirenSynth; g.gain.setTargetAtTime(0, ctx.currentTime, 0.2); o.stop(ctx.currentTime + 1); this._sirenSynth = null; } return; }
+    if (!this.ok || this._sirenSynth) return;
+    const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter(); o.type = 'sawtooth'; f.type = 'lowpass'; f.frequency.value = 1800;
+    for (let k = 0; k < 40; k++) { o.frequency.setValueAtTime(420, t + k * 2); o.frequency.linearRampToValueAtTime(900, t + k * 2 + 1.3); o.frequency.linearRampToValueAtTime(420, t + k * 2 + 2); }
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.1, t + 0.3); o.connect(f); f.connect(g); g.connect(master); o.start(t); this._sirenSynth = { o, g };
+  },
+  incoming(pos, dist = 0) { const v = Math.max(0.2, 1 - dist / 140); if (this.playAt('incoming', pos, 0.9, 18, 0.9 + Math.random() * 0.2)) return; if (this.play('bombWhistle', 0.5 * v, 1.15)) return; this.tone({ type: 'sine', f: 500, f2: 1800, dur: 2.4, vol: 0.12 * v }); },
+  barrageLaunch() { if (this.play('barrageLaunch', 0.7, 1)) return; for (let i = 0; i < 6; i++) this.noise({ dur: 0.35, type: 'lowpass', f: 260, f2: 60, vol: 0.35, delay: i * 0.16 }); },
+  cannon(pos, dist = 0) { const v = Math.max(0.08, 1 - dist / 220); if (pos && this.playAt('cannon', pos, 1.2, 25, 1)) return; this.noise({ dur: 0.9, type: 'lowpass', f: 1200 * v + 200, f2: 60, vol: 1.1 * v, a: 0.002 }); this.tone({ type: 'sine', f: 70, f2: 30, dur: 0.6, vol: 0.8 * v }); },
+  tankWarn() { [330, 330, 330].forEach((f, i) => this.tone({ type: 'square', f, dur: 0.18, vol: 0.12, delay: i * 0.3 })); },
+  // one positional engine loop per tank (refDistance 12, playbackRate 0.85 idle -> 1.2 full speed)
+  tankEngineAt(id, level, pos, speedFrac = 0) {
+    if (!ctx) return; const a = this.samples.tankLoop, key = 'tank' + id;
+    if (!a || !a.length) { if (id === 1 || level === 0) this.tankEngine(level); return; }
+    let L = loops[key];
+    if (!L) { if (level <= 0) return; const s = ctx.createBufferSource(); s.buffer = a[0]; s.loop = true; const g = ctx.createGain(); g.gain.value = 0; const pn = this.panner(12); s.connect(g); g.connect(pn); pn.connect(master); s.start(0, Math.random() * 3); L = loops[key] = { s, g, pn }; this.tankLoops = (this.tankLoops || 0) + 1; }
+    if (pos) this.setPos(L.pn, pos);
+    L.s.playbackRate.setTargetAtTime(0.85 + 0.35 * speedFrac, ctx.currentTime, 0.2);
+    L.g.gain.setTargetAtTime(this.muted ? 0 : level, ctx.currentTime, 0.15);
+    if (level <= 0 && pos === null) { try { L.s.stop(ctx.currentTime + 0.6); } catch (_) {} delete loops[key]; }
+  },
+  tankEngine(level) { // synth fallback
+    if (!ctx) return;
+    let L = loops.tank;
+    if (!L) { if (level <= 0) return; const o = ctx.createOscillator(), o2 = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain(); o.type = 'sawtooth'; o.frequency.value = 42; o2.type = 'square'; o2.frequency.value = 21.5; f.type = 'lowpass'; f.frequency.value = 220; g.gain.value = 0; o.connect(f); o2.connect(f); f.connect(g); g.connect(master); o.start(); o2.start(); L = loops.tank = { g }; }
+    L.g.gain.setTargetAtTime(this.muted ? 0 : level * 0.35, ctx.currentTime, 0.2);
+  },
+  stopTanks() { for (const k in loops) if (k.startsWith('tank')) loops[k].g.gain.setTargetAtTime(0, ctx.currentTime, 0.2); this.siren(false); },
+  // end of battle: fade the battle loop out, then play the sting once
+  sting(win) {
+    if (!ctx) return; const t = ctx.currentTime;
+    if (this.music) { this.music.g.gain.cancelScheduledValues(t); this.music.g.gain.setValueAtTime(this.music.g.gain.value, t); this.music.g.gain.linearRampToValueAtTime(0.0001, t + 1.5); }
+    setTimeout(() => { if (!this.play(win ? 'victory' : 'defeat', 0.9, 1)) (win ? [523, 659, 784, 1046] : [392, 330, 262, 196]).forEach((f, i) => this.tone({ type: 'triangle', f, dur: 0.5, vol: 0.25, delay: i * 0.25 })); this.stingPlayed = win ? 'victory' : 'defeat'; }, 1500);
+  },
   // looping sample (fireLoop, flameLoop); returns true if the sample exists
   sampleLoop(name, level) {
     const a = this.samples[name]; if (!ctx || !a || !a.length) return false;

@@ -1,10 +1,12 @@
 // Siege of Ash — entry point. Builds the scene, owns the game state object G, input, and the main loop.
 import * as THREE from 'three';
-import { World, CP_DEFS, KEEP_POS } from './world.js';
+import { World, CP_DEFS, KEEP_POS, GATE_ID, BOUNDS } from './world.js';
+import { Tanks } from './tanks.js';
+import { Progression, UNLOCKS, xpFor, MAX_LEVEL } from './progression.js';
 import { FX } from './fx.js';
 import { audio } from './audio.js';
 import { updateBuildings, FireLights, ignite } from './fire.js';
-import { Army, SoldierRenderer, makeUnit } from './units.js';
+import { Army, SoldierRenderer, makeUnit, CAPS } from './units.js';
 import { Combat } from './combat.js';
 import { makePlayer, PlayerCtl, WEAPONS, aimDir } from './player.js';
 import { Jet } from './jet.js';
@@ -12,10 +14,13 @@ import { TacMap } from './map.js';
 import { HUD } from './hud.js';
 import { Touch } from './touch.js';
 import { loadAssets } from './assets.js';
+import { Coop, parseRoomLink } from './net-coop.js';
 
 const Q = new URLSearchParams(location.search);
-const opts = { quality: Q.get('quality') === 'low' ? 0.5 : 1, strike: Q.get('strike') || 'jet', test: Q.has('test'), mute: Q.has('mute'), seed: +(Q.get('seed') || 7) };
+const opts = { fresh: Q.has('fresh'), noTanks: Q.has('notanks'), quality: Q.get('quality') === 'low' ? 0.5 : 1, strike: Q.get('strike') || 'jet', test: Q.has('test'), mute: Q.has('mute'), seed: +(Q.get('seed') || 7) };
 const $ = id => document.getElementById(id);
+// co-op: an invite link (#room=CODE, optional seed) must be parsed before the World is generated so every peer builds the same city
+const LINK = parseRoomLink(); if (LINK.seed) opts.seed = LINK.seed;
 
 // ---------- renderer / scene
 const renderer = new THREE.WebGLRenderer({ antialias: opts.quality > 0.6, powerPreference: 'high-performance' });
@@ -56,19 +61,27 @@ audio.enabled = !opts.mute;
 G.fx = new FX(scene, camera, opts.quality); G.fx.setScale(innerHeight * Math.min(devicePixelRatio, 1.5), camera.fov);
 G.world = new World(scene, opts.seed, opts.quality);
 G.fireLights = new FireLights(scene, opts.quality > 0.6 ? 5 : 3);
-G.combat = new Combat(G); G.army = new Army(G); G.soldiers = new SoldierRenderer(scene);
+G.combat = new Combat(G); G.army = new Army(G); G.soldiers = G.renderer_soldiers = new SoldierRenderer(scene); G.tanks = new Tanks(G); G.noTanks = opts.noTanks;
 G.player = makePlayer(); G.players.local = G.player; G.pc = new PlayerCtl(G);
 G.jet = new Jet(G); G.hud = new HUD(G); G.map = new TacMap(G);
+G.prog = new Progression(G, opts.fresh || opts.test); G.prog.apply(); G.player.hp = G.player.maxHp; CAPS.ally = 36 + (G.mods.squad || 0);
 G.msg = (t, k) => G.hud.msg(t, k);
+// every player in the match (solo: just you). onFoot = alive, visible and not flying a jet.
+G.allPlayers = () => Object.values(G.players);
+G.onFoot = p => p === G.player ? (G.mode === 'play' && p.alive && !p.hidden) : (p.mode !== 'jet' && p.alive && !p.hidden && !p.downed);
 G.burnPct = () => Math.round(G.world.buildings.filter(b => b.collapsed).length / G.world.totalBuildings * 100);
-G.onKill = () => {};
-G.onKeepDestroyed = () => { setTimeout(() => endGame(true, 'The keep burns. The city is yours.'), 2500); };
+G.onKill = (u) => { const k = u.kind === 'heavy' ? 40 : u.kind === 'elite' ? 25 : 10; G.prog.add(k + (G.lastHead ? 5 : 0), u.kind === 'rifle' ? (G.lastHead ? 'headshot' : '') : u.kind); };
+G.onKeepDestroyed = () => { if (G.coop?.isClient) return; setTimeout(() => endGame(true, 'The keep burns. The city is yours.'), 2500); };
 // No lives: going down = downed state. Nearby allied bots run over and revive you (1.6s hold);
 // otherwise you bleed out after BLEED_TIME (or hold Space to give up) and respawn at your most recently captured checkpoint.
 export const BLEED_TIME = 10, REVIVE_TIME = 1.6, REVIVER_RADIUS = 30;
+Object.assign(G, { BLEED_TIME, REVIVE_TIME, REVIVER_RADIUS });
 G.playerDied = () => {
-  const p = G.player; if (!p.alive) return; p.alive = false; p.downed = true; p.bleedT = BLEED_TIME; p.giveUpT = 0; p.allyReviveT = 0; p.hp = 0; G.stats.deaths++;
+  const p = G.player;
+  if (p.alive) { p.alive = false; p.downed = true; p.bleedT = BLEED_TIME; p.giveUpT = 0; p.allyReviveT = 0; p.hp = 0; G.stats.deaths++; }
+  else if (!(G.coop?.active && p.downed)) return;
   p.reviveTarget = null; G.reviver = null; G.reviverT = 0;
+  if (G.coop?.isHost) G.coop.emitFx({ k: 'msg', text: `${p.name} is down! Hold E near them to revive`, kind: 'warn' });
   audio.play('allyDown', 0.8); $('dead').classList.remove('hidden');
 };
 G.respawnPoint = () => {
@@ -76,12 +89,14 @@ G.respawnPoint = () => {
   return own.sort((a, b) => (b.capturedAt ?? -1) - (a.capturedAt ?? -1))[0] || G.world.cps[0];
 };
 function respawn() {
+  if (G.coop?.isHost) { G.coop.respawnPlayer(G.player); return; }
   const p = G.player; if (G.over) return; const sp = G.respawnPoint();
-  p.x = sp.x + 2; p.z = sp.z + 4; p.y = 0; p.hp = 100; p.alive = true; p.downed = false; p.yaw = 0; p.pitch = 0; p.reloadT = 0; G.reviver = null;
+  p.x = sp.x + 2; p.z = sp.z + 4; p.y = 0; p.hp = p.maxHp || 100; p.alive = true; p.downed = false; p.yaw = 0; p.pitch = 0; p.reloadT = 0; G.reviver = null;
   [p.x, p.z] = G.world.pushOut(p.x, p.z, 0.5); G.stats.respawns++; G.lastRespawn = sp.name;
   $('dead').classList.add('hidden'); G.msg(`Respawned at ${sp.name}`, 'small');
 }
 function revivePlayer(by) {
+  if (G.coop?.isHost) { G.coop.reviveFriend(G.player, 'An ally', true); return; }
   const p = G.player; p.alive = true; p.downed = false; p.hp = 50; p.lastHit = G.t; G.reviver = null; G.stats.revivedByAlly++;
   $('dead').classList.add('hidden'); audio.revive(); G.msg('An ally revived you!', 'good');
 }
@@ -97,19 +112,21 @@ function updateDowned(dt) {
   const r = G.reviver;
   if (r && Math.hypot(r.x - p.x, r.z - p.z) < 1.9) { p.allyReviveT += dt; if (p.allyReviveT >= REVIVE_TIME) { revivePlayer(r); return; } }
   else p.allyReviveT = Math.max(0, p.allyReviveT - dt);
-  if (p.allyReviveT <= 0) p.bleedT -= dt; // bleeding pauses while an ally is working on you
+  // a co-op teammate holding E on you also pauses the bleed-out
+  let friendRev = null; if (G.coop?.active) for (const o of Object.values(G.players)) if (o !== p && o.reviveTarget === p && o.reviveT > 0) { friendRev = o; break; }
+  if (p.allyReviveT <= 0 && !friendRev) p.bleedT -= dt; // bleeding pauses while an ally is working on you
   if (keys.has('Space') || G.testGiveUp) p.giveUpT += dt; else p.giveUpT = 0;
   if (p.bleedT <= 0 || p.giveUpT >= 0.8) { p.downed = false; respawn(); return; }
-  $('deadMsg').innerHTML = r
+  $('deadMsg').innerHTML = friendRev ? `${friendRev.name} is reviving you… <b>${Math.round(friendRev.reviveT / REVIVE_TIME * 100)}%</b>` : r
     ? (p.allyReviveT > 0 ? `An ally is reviving you… <b>${Math.round(p.allyReviveT / REVIVE_TIME * 100)}%</b>` : `An ally is coming to revive you (${Math.round(Math.hypot(r.x - p.x, r.z - p.z))}m)`)
-    : 'No allies nearby';
+    : (G.coop?.active ? 'No allies nearby — teammates can hold E to revive you' : 'No allies nearby');
   $('bleedFill').style.width = (p.bleedT / BLEED_TIME * 100) + '%'; $('bleedNum').textContent = Math.max(0, p.bleedT).toFixed(1) + 's';
   $('giveUp').style.setProperty('--g', Math.min(1, p.giveUpT / 0.8));
   $('respawnAt').textContent = G.respawnPoint().name;
 }
 G.army.initial();
 G.world.cps[0].capturedAt = 0;
-G.player.x = 0; G.player.z = 150;
+G.player.x = 0; G.player.z = CP_DEFS[0].z - 10;
 
 // ---------- view models
 const vm = new THREE.Group(); camera.add(vm);
@@ -185,14 +202,14 @@ function updateCheckpoints(dt) {
   for (const c of G.world.cps) {
     let a = 0, e = 0;
     for (const u of G.units) if (u.state === 'alive' && Math.hypot(u.x - c.x, u.z - c.z) < c.r) { if (u.team === 'ally') a++; else e++; }
-    if (G.mode === 'play' && p.alive && Math.hypot(p.x - c.x, p.z - c.z) < c.r) { a += 2; G.playerCP = c; }
+    for (const pl of G.allPlayers()) if (G.onFoot(pl) && Math.hypot(pl.x - c.x, pl.z - c.z) < c.r) { a += 2; if (pl === p) G.playerCP = c; } // every living on-foot player counts
     c.allies = a; c.enemies = e; c.contested = a > 0 && e > 0;
     const diff = a - e;
     if (diff !== 0 && !(c.id === 0 && diff < 0 && e < 3)) {
-      const rate = 0.09 * Math.min(4, Math.abs(diff)) * (c.id === 6 ? 0.7 : 1);
+      const rate = 0.09 * Math.min(4, Math.abs(diff)) * (c.id === GATE_ID ? 0.7 : 1);
       const before = c.owner; c.prog = Math.max(-1, Math.min(1, c.prog + Math.sign(diff) * rate * dt));
-      if (c.prog >= 1 && c.owner !== 'ally') { c.owner = 'ally'; c.capturedAt = G.t; G.stats.captures++; audio.capture(true); G.msg(`${c.name} captured! Reinforcements will deploy here`, 'big'); G.world.colorCP(c); onOwnerChange(c); }
-      else if (c.prog <= -1 && c.owner !== 'enemy') { c.owner = 'enemy'; audio.capture(false); G.msg(`${c.name} was lost!`, 'warn'); G.world.colorCP(c); onOwnerChange(c); }
+      if (c.prog >= 1 && c.owner !== 'ally') { c.owner = 'ally'; c.capturedAt = G.t; G.stats.captures++; G.prog.add(100, 'capture'); audio.capture(true); G.msg(`${c.name} captured! Reinforcements will deploy here`, 'big'); G.coop?.emitFx({ k: 'msg', text: `${c.name} captured! Reinforcements will deploy here`, kind: 'big' }); G.world.colorCP(c); onOwnerChange(c); }
+      else if (c.prog <= -1 && c.owner !== 'enemy') { c.owner = 'enemy'; audio.capture(false); G.msg(`${c.name} was lost!`, 'warn'); G.coop?.emitFx({ k: 'msg', text: `${c.name} was lost!`, kind: 'warn' }); G.world.colorCP(c); onOwnerChange(c); }
       else if (Math.abs(c.prog) < 0.999 && ((before === 'ally' && c.prog < 0) || (before === 'enemy' && c.prog > 0))) { c.owner = 'neutral'; G.world.colorCP(c); }
     }
     c.flag.rotation.y = Math.sin(G.t * 2 + c.id) * 0.3; c.flag.position.y = 3 + (Math.abs(c.prog)) * 5;
@@ -200,22 +217,25 @@ function updateCheckpoints(dt) {
   }
 }
 function onOwnerChange(c) {
-  if (c.id === 6) { G.keepShield = c.owner !== 'ally'; if (!G.keepShield) G.msg('Keep Gate taken — the KEEP is vulnerable! BURN IT!', 'big'); }
+  if (c.id === GATE_ID) { G.keepShield = c.owner !== 'ally'; if (!G.keepShield) { G.msg('Keep Gate taken — the KEEP is vulnerable! BURN IT!', 'big'); G.coop?.emitFx({ k: 'msg', text: 'Keep Gate taken — the KEEP is vulnerable! BURN IT!', kind: 'big' }); } }
   if (G.world.cps.every(x => x.owner !== 'ally')) endGame(false, 'Every checkpoint has fallen.');
   if (G.world.cps.every(x => x.owner === 'ally')) setTimeout(() => !G.over && endGame(true, 'Every checkpoint is yours.'), 1500);
 }
 
 function endGame(win, why) {
   if (G.over) return; G.over = true; G.win = win; if (document.pointerLockElement) document.exitPointerLock();
-  if (G.mode === 'jet') G.jet.end(); G.toggleMap(false);
+  if (win) G.prog.add(300, 'victory'); audio.sting(win); audio.stopTanks();
+  if (G.mode === 'jet' && !G.coop?.isClient) G.jet.end(); G.toggleMap(false);
+  if (G.coop?.isHost) G.coop.broadcastEnd(win, why); // carries the last XP/FX events so clients' end screens match
   const s = G.stats;
   $('endTitle').textContent = win ? 'VICTORY' : 'DEFEAT'; $('endTitle').className = win ? 'win' : 'lose'; $('endWhy').textContent = why;
   $('endStats').innerHTML = [
     ['City burned', G.burnPct() + '%'], ['Buildings collapsed', s.collapsed], ['Enemies you killed', s.kills], ['Checkpoints captured', s.captures],
-    ['Allies revived', s.revives], ['Explosions', s.explosions], ['Airstrikes', s.strikes], ['Time', Math.floor(G.t / 60) + ':' + String(Math.floor(G.t % 60)).padStart(2, '0')],
+    ['Allies revived', s.revives], ['Explosions', s.explosions], ['Airstrikes', s.strikes], ['Tanks destroyed', s.tanksKilled || 0], ['Barrages survived', s.barrages || 0], ['XP earned', G.prog.matchXp], ['Level', G.prog.level], ['Time', Math.floor(G.t / 60) + ':' + String(Math.floor(G.t % 60)).padStart(2, '0')],
   ].map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join('');
   $('end').classList.remove('hidden'); $('hud').classList.add('dim');
 }
+G.endGame = endGame;
 
 // ---------- camera
 const eul = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -239,23 +259,30 @@ function updateCamera(dt) {
   if (fx.shake > 0) { const s = fx.shake * fx.shake * 0.25; camera.position.x += (Math.random() - 0.5) * s; camera.position.y += (Math.random() - 0.5) * s; camera.position.z += (Math.random() - 0.5) * s; camera.rotation.z += (Math.random() - 0.5) * s * 0.05; }
   // shadow camera follows the view
   const tgt = G.mode === 'jet' ? G.jet.reticle.position : camera.position;
-  sun.position.set(tgt.x + 120, 90, tgt.z + 60); sun.target.position.set(tgt.x, 0, tgt.z);
+  sun.position.set(tgt.x + 120, G.sunY || 90, tgt.z + 60); sun.target.position.set(tgt.x, 0, tgt.z);
   camera.userData.sky.position.copy(camera.position);
 }
 
 // ---------- main step
 function step(dt) {
   G.t += dt; const p = G.player;
-  if (G.mode === 'play') { G.pc.update(dt, inp); updateDowned(dt); if (p.strikeCd > 0) p.strikeCd -= dt; }
-  G.jet.update(dt, inp);
-  G.army.update(dt); G.combat.updateProjectiles(dt);
-  updateBuildings(G, dt); updateCheckpoints(dt);
+  if (G.coop?.isClient) { // co-op client: the host simulates; we predict our own movement and draw the host's world
+    G.coop.stepClient(dt, inp);
+    G.tanks.update(dt); G.combat.updateMortars(dt); G.world.updateMedkits(dt, G.t);
+  } else {
+    if (G.mode === 'play') { G.pc.update(dt, inp); updateDowned(dt); if (p.strikeCd > 0) p.strikeCd -= dt; }
+    G.jet.update(dt, inp);
+    G.army.update(dt); G.tanks.update(dt); G.combat.updateProjectiles(dt); G.world.updateMedkits(dt, G.t);
+    updateBuildings(G, dt); updateCheckpoints(dt);
+    G.coop?.stepHost(dt);
+  }
   G.crackleT = (G.crackleT || 0) - dt;
   if (G.crackleT <= 0) { G.crackleT = 0.3; let best = 1e9; const c = camera.position; for (const b of G.world.buildings) if (b.burning && !b.collapsed) best = Math.min(best, Math.hypot(b.x - c.x, b.z - c.z) - Math.max(b.w, b.d) / 2); audio.sampleLoop('fireLoop', Math.max(0, 1 - best / 45) * 0.6); }
-  for (const r of G.world.restocks) { if (r.cd > 0) r.cd -= dt; r.beam.material.opacity = r.cd > 0 ? 0.05 : 0.2 + Math.sin(G.t * 3) * 0.08; r.beam.visible = true; }
+  for (const r of G.world.restocks) { if (r.cd > 0 && !G.coop?.isClient) r.cd -= dt; r.beam.material.opacity = r.cd > 0 ? 0.05 : 0.2 + Math.sin(G.t * 3) * 0.08; r.beam.visible = true; }
   if (!G.keepShield && !G.world.keep.burning && !G.world.keep.collapsed) {}
 }
 G.step = (secs, dt = 1 / 30) => { for (let t = 0; t < secs; t += dt) step(dt); };
+G.gatherInput = gatherInput;
 
 let last = performance.now(), fpsAcc = 0, fpsN = 0;
 G.fps = 0;
@@ -265,14 +292,20 @@ function frame(now) {
   fpsAcc += dt; fpsN++; if (fpsAcc > 1) { G.fps = Math.round(fpsN / fpsAcc); fpsAcc = 0; fpsN = 0; $('fps').textContent = G.fps + ' fps'; }
   if (G.mode !== 'menu' && !G.paused) {
     gatherInput();
-    if (!G.over) step(dt); else { G.army.update(dt); updateBuildings(G, dt); G.combat.updateProjectiles(dt); }
+    if (!G.over) step(dt);
+    else if (G.coop?.isClient) updateBuildings(G, dt, true);
+    else { G.army.update(dt); updateBuildings(G, dt); G.combat.updateProjectiles(dt); G.coop?.stepHost(dt); }
     G.hud.update(dt); if (G.mapOpen) G.map.draw();
   } else if (G.mode === 'menu') { // orbiting attract camera over the burning city
     G.t += dt; const a = G.t * 0.06; camera.position.set(Math.sin(a) * 170, 70, Math.cos(a) * 170 - 40); camera.lookAt(0, 0, -50);
     updateBuildings(G, dt);
   }
   if (G.mode !== 'menu') updateCamera(dt);
-  G.fx.update(dt); G.fireLights.update(G, dt); G.soldiers.update(G.units, G.t);
+  G.fx.update(dt); G.fireLights.update(G, dt);
+  if (G.heroes) G.heroes.update(dt);
+  G.soldiers.update(G.coop?.active ? [...G.units, ...G.coop.remoteSoldierUnits()] : G.units, G.t);
+  G.lodT = (G.lodT || 0) - dt; if (G.lodT <= 0) { G.lodT = 0.5; G.world.updateLOD(camera.position.x, camera.position.z, opts.quality > 0.6 ? 160 : 110); updateLighting(); }
+  audio.setListener(camera);
   renderer.render(scene, camera);
 }
 // set a few fires for the menu backdrop + atmosphere at start (the enemy is already burning the outskirts)
@@ -282,11 +315,39 @@ requestAnimationFrame(frame);
 
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); G.fx.setScale(innerHeight * Math.min(devicePixelRatio, 1.5), camera.fov); if (G.mapOpen) G.map.layout(); });
 
+// ---------- dynamic lighting: bright day at the start -> ashy, smoky dusk as the city burns
+const DAY = { top: 0x4f86c6, mid: 0xb9cfe0, bot: 0x8e9a9a, fog: 0x9aa7ad, dens: 0.0021, sun: 0xfff0d6, sunI: 3.0, hemiS: 0xdce8ff, hemiG: 0x6a6050, hemiI: 1.7, exp: 1.05, sunY: 140 };
+const ASH = { top: 0x2a1c34, mid: 0xa04a28, bot: 0x6a4a38, fog: 0x6a4a38, dens: 0.0034, sun: 0xff8a50, sunI: 2.6, hemiS: 0xffc09a, hemiG: 0x5a4434, hemiI: 2.0, exp: 1.32, sunY: 70 }; // brighter: dusk must stay readable
+const _c1 = new THREE.Color(), _c2 = new THREE.Color();
+G.light = { k: 0 };
+function lerpHex(a, b, k, out) { return out.copy(_c1.setHex(a)).lerp(_c2.setHex(b), k); }
+function updateLighting(force) {
+  const target = G.lightOverride ?? Math.min(1, G.burnPct() / 40 + (G.t / 900) * 0.25);
+  const k = G.light.k = force ? target : G.light.k + (target - G.light.k) * 0.08;
+  const u = camera.userData.sky.material.uniforms;
+  lerpHex(DAY.top, ASH.top, k, u.top.value); lerpHex(DAY.mid, ASH.mid, k, u.mid.value); lerpHex(DAY.bot, ASH.bot, k, u.bot.value);
+  lerpHex(DAY.fog, ASH.fog, k, scene.fog.color); scene.background.copy(scene.fog.color); scene.fog.density = DAY.dens + (ASH.dens - DAY.dens) * k;
+  lerpHex(DAY.sun, ASH.sun, k, sun.color); sun.intensity = DAY.sunI + (ASH.sunI - DAY.sunI) * k; G.sunY = DAY.sunY + (ASH.sunY - DAY.sunY) * k;
+  lerpHex(DAY.hemiS, ASH.hemiS, k, hemi.color); lerpHex(DAY.hemiG, ASH.hemiG, k, hemi.groundColor); hemi.intensity = DAY.hemiI + (ASH.hemiI - DAY.hemiI) * k;
+  renderer.toneMappingExposure = DAY.exp + (ASH.exp - DAY.exp) * k;
+  const wi = 0.05 + k * 0.55; for (const b of G.world.buildings) if (!b.isKeep && !b.collapsed && b.mats[0].emissiveIntensity !== undefined && !b.burning) b.mats[0].emissiveIntensity = wi;
+  G.world.setLampsOn(Math.max(0, (k - 0.35) / 0.65));
+}
+G.updateLighting = updateLighting; updateLighting(true);
+function showMenuProg() {
+  const pg = G.prog, nx = pg.next();
+  $('menuProg').innerHTML = `LEVEL <b>${pg.level}</b>${pg.level < MAX_LEVEL ? ` · ${pg.xp - xpFor(pg.level)} / ${xpFor(pg.level + 1) - xpFor(pg.level)} XP` : ' · MAX'}<div class="bar"><i style="width:${pg.progress() * 100}%"></i></div>` +
+    (nx ? `<span class="dim">Next unlock (LV ${nx.lvl}): ${nx.name} — ${nx.desc}</span>` : '') +
+    (pg.level > 1 ? `<div class="dim">Unlocked: ${UNLOCKS.filter(u => u && u.lvl <= pg.level).map(u => u.name).join(' · ')}</div>` : '');
+}
+showMenuProg();
 function start() {
   audio.init(); audio.resume?.(); $('menu').classList.add('hidden'); $('hud').classList.remove('hidden');
-  G.mode = 'play'; G.t = 0; G.hud.weaponChanged(); G.msg('Storm the city! Capture checkpoints, burn it down, destroy the KEEP.', 'big');
+  G.mode = 'play'; if (!G.coop?.isClient) G.t = 0; G.hud.weaponChanged(); G.msg('Storm the city! Capture checkpoints, burn it down, destroy the KEEP.', 'big');
   if (!G.touch.active && !opts.test) { try { const r = cvs.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (_) {} }
 }
+G.startGame = start;
+G.coop = new Coop(G); // after world/combat/army/soldiers/player/jet/hud/map exist
 $('play').onclick = start;
 $('again').onclick = () => location.reload();
 $('muteBtn').onclick = () => { audio.setMuted(!audio.muted); $('muteBtn').textContent = audio.muted ? '🔇' : '🔊'; };
@@ -294,9 +355,11 @@ loadAssets(G).catch(() => {});
 
 // ---------- test hooks (used by tests/*.cjs; harmless in normal play)
 window.__soa = {
-  G, collapse: (b) => import('./fire.js').then(m => m.collapse(G, b)), start, step: G.step, WEAPONS, aimDir, makeUnit, KEEP_POS, CP_DEFS,
+  G, coop: G.coop, collapse: (b) => import('./fire.js').then(m => m.collapse(G, b)), start, step: G.step, WEAPONS, aimDir, makeUnit, KEEP_POS, CP_DEFS, GATE_ID, BOUNDS, xpFor,
   aimAt(x, y, z) { const p = G.player, dx = x - p.x, dy = y - (p.y + p.eye), dz = z - p.z; p.yaw = Math.atan2(-dx, -dz); p.pitch = Math.atan2(dy, Math.hypot(dx, dz)); },
   teleport(x, z) { const p = G.player; [p.x, p.z] = G.world.pushOut(x, z, 0.5); p.y = 0; },
   press(code, down = true) { if (down) dispatchEvent(new KeyboardEvent('keydown', { code })); else dispatchEvent(new KeyboardEvent('keyup', { code })); },
-  render() { updateCamera(0.016); G.fx.update(0.016); G.soldiers.update(G.units, G.t); G.hud.update(0.016); if (G.mapOpen) G.map.draw(); renderer.render(scene, camera); },
+  spawnTank(x, z) { return G.tanks.spawn(x !== undefined ? { x, z, name: 'test' } : null); },
+  barrage(target, n = 6) { return G.combat.barrage(target || G.player, n, target && target !== G.player ? 'allies' : 'you'); },
+  render() { updateCamera(0.016); G.fx.update(0.016); if (G.heroes) G.heroes.update(0.016); G.soldiers.update(G.coop?.active ? [...G.units, ...G.coop.remoteSoldierUnits()] : G.units, G.t); G.hud.update(0.016); if (G.mapOpen) G.map.draw(); renderer.render(scene, camera); },
 };

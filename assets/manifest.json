@@ -1,40 +1,139 @@
 {
   "_note": "Greg's asset pack (copied from /workspace/siege-assets). Only files listed here are requested. Remove an entry to fall back to the procedural version.",
   "audio": {
-    "rifle": ["audio/sfx_rifle_shot_1.ogg", "audio/sfx_rifle_shot_2.ogg", "audio/sfx_rifle_shot_3.ogg"],
-    "reload": ["audio/sfx_rifle_reload.ogg"],
-    "launcher": ["audio/sfx_grenade_launch.ogg"],
-    "explosion": ["audio/sfx_explosion_med.ogg"],
-    "explosionLarge": ["audio/sfx_explosion_large.ogg"],
-    "collapse": ["audio/sfx_building_collapse.ogg"],
-    "pickup": ["audio/sfx_ammo_pickup.ogg"],
-    "capture": ["audio/sfx_checkpoint_capture.ogg"],
-    "allyDown": ["audio/sfx_ally_down.ogg"],
-    "revive": ["audio/sfx_ally_revive.ogg"],
-    "flameStart": ["audio/sfx_flamethrower_start.ogg"],
-    "flameLoop": ["audio/sfx_flamethrower_loop.ogg"],
-    "flameEnd": ["audio/sfx_flamethrower_end.ogg"],
-    "fireLoop": ["audio/sfx_fire_crackle_loop.ogg"],
-    "step": ["audio/sfx_footstep_rubble_1.ogg", "audio/sfx_footstep_rubble_2.ogg"],
-    "music": ["audio/music_battle_loop.ogg"]
+    "rifle": [
+      "audio/sfx_rifle_shot_1.ogg",
+      "audio/sfx_rifle_shot_2.ogg",
+      "audio/sfx_rifle_shot_3.ogg"
+    ],
+    "reload": [
+      "audio/sfx_rifle_reload.ogg"
+    ],
+    "launcher": [
+      "audio/sfx_grenade_launch.ogg"
+    ],
+    "explosion": [
+      "audio/sfx_explosion_med.ogg"
+    ],
+    "explosionLarge": [
+      "audio/sfx_explosion_large.ogg"
+    ],
+    "collapse": [
+      "audio/sfx_building_collapse.ogg"
+    ],
+    "pickup": [
+      "audio/sfx_ammo_pickup.ogg"
+    ],
+    "capture": [
+      "audio/sfx_checkpoint_capture.ogg"
+    ],
+    "allyDown": [
+      "audio/sfx_ally_down.ogg"
+    ],
+    "revive": [
+      "audio/sfx_ally_revive.ogg"
+    ],
+    "flameStart": [
+      "audio/sfx_flamethrower_start.ogg"
+    ],
+    "flameLoop": [
+      "audio/sfx_flamethrower_loop.ogg"
+    ],
+    "flameEnd": [
+      "audio/sfx_flamethrower_end.ogg"
+    ],
+    "fireLoop": [
+      "audio/sfx_fire_crackle_loop.ogg"
+    ],
+    "step": [
+      "audio/sfx_footstep_rubble_1.ogg",
+      "audio/sfx_footstep_rubble_2.ogg"
+    ],
+    "music": [
+      "audio/music_battle_loop.ogg"
+    ],
+    "jetLoop": [
+      "audio/sfx_jet_engine_loop.ogg"
+    ],
+    "jetBoost": [
+      "audio/sfx_jet_boost.ogg"
+    ],
+    "bombWhistle": [
+      "audio/sfx_bomb_whistle.ogg"
+    ],
+    "missileLaunch": [
+      "audio/sfx_missile_launch.ogg"
+    ],
+    "missileFlyby": [
+      "audio/sfx_missile_flyby.ogg"
+    ],
+    "victory": [
+      "audio/music_victory_sting.ogg"
+    ],
+    "defeat": [
+      "audio/music_defeat_sting.ogg"
+    ],
+    "tankLoop": [
+      "audio/sfx_tank_engine_loop.ogg"
+    ],
+    "cannon": [
+      "audio/sfx_tank_cannon.ogg"
+    ],
+    "barrageLaunch": [
+      "audio/sfx_barrage_launch.ogg"
+    ],
+    "incoming": [
+      "audio/sfx_barrage_incoming.ogg"
+    ],
+    "siren": [
+      "audio/sfx_warning_siren.ogg"
+    ]
   },
   "textures": {
     "ground": "textures/tex_ash_ground.png",
     "street": "textures/tex_asphalt.png",
     "rubble": "textures/tex_rubble.png",
-    "walls": ["textures/tex_plaster_cracked.png", "textures/tex_brick.png", "textures/tex_concrete.png"],
-    "wallsBurnt": ["textures/tex_wood_charred.png", "textures/tex_brick_burnt.png", "textures/tex_concrete_ash.png"],
+    "walls": [
+      "textures/tex_plaster_cracked.png",
+      "textures/tex_brick.png",
+      "textures/tex_concrete.png"
+    ],
+    "wallsBurnt": [
+      "textures/tex_wood_charred.png",
+      "textures/tex_brick_burnt.png",
+      "textures/tex_concrete_ash.png"
+    ],
     "metal": "textures/tex_metal_rust.png"
   },
   "sprites": {
-    "fire": { "file": "sprites/spr_fire_atlas.png", "frames": 8 },
-    "smoke": { "file": "sprites/spr_smoke_atlas.png", "frames": 8 },
-    "explosion": { "file": "sprites/spr_explosion_atlas.png", "frames": 8 },
+    "fire": {
+      "file": "sprites/spr_fire_atlas.png",
+      "frames": 8
+    },
+    "smoke": {
+      "file": "sprites/spr_smoke_atlas.png",
+      "frames": 8
+    },
+    "explosion": {
+      "file": "sprites/spr_explosion_atlas.png",
+      "frames": 8
+    },
     "muzzle": "sprites/spr_muzzle_flash.png",
     "bulletHole": "sprites/spr_bullet_hole.png"
   },
   "ui": {
-    "rifle": "ui/ui_rifle.png", "flame": "ui/ui_flamethrower.png", "gl": "ui/ui_grenade.png",
-    "ammo": "ui/ui_ammo.png", "checkpoint": "ui/ui_checkpoint.png", "revive": "ui/ui_revive.png", "crosshair": "ui/ui_crosshair.png"
+    "rifle": "ui/ui_rifle.png",
+    "flame": "ui/ui_flamethrower.png",
+    "gl": "ui/ui_grenade.png",
+    "ammo": "ui/ui_ammo.png",
+    "checkpoint": "ui/ui_checkpoint.png",
+    "revive": "ui/ui_revive.png",
+    "crosshair": "ui/ui_crosshair.png"
+  },
+  "models": {
+    "soldierAlly": "models/mdl_soldier_ally.glb",
+    "soldierEnemy": "models/mdl_soldier_enemy.glb",
+    "jet": "models/mdl_jet.glb",
+    "tank": "models/mdl_tank_enemy.glb"
   }
 }
