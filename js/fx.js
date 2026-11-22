@@ -19,9 +19,10 @@ void main(){ vec2 c = gl_PointCoord - 0.5; float d = length(c) * 2.0;
  float a = pow(1.0 - d, uSoft); gl_FragColor = vec4(vC.rgb, vC.a * a); }`;
 const S = 21; // floats per particle (20 = atlas seed)
 
+const ZERO_M = new THREE.Matrix4().makeScale(0, 0, 0);
 class PPool {
   constructor(scene, n, additive) {
-    this.n = n; this.d = new Float32Array(n * S); this.i = 0; this.alive = 0;
+    this.n = n; this.d = new Float32Array(n * S); this.i = 0; this.alive = 0; this.spawned = 0; this.cap = 0;
     this.pos = new Float32Array(n * 3); this.col = new Float32Array(n * 4); this.sz = new Float32Array(n); this.anim = new Float32Array(n * 2);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
@@ -38,6 +39,7 @@ class PPool {
   }
   setAtlas(tex, frames, mode, tint = 0.35) { const u = this.mat.uniforms; u.uMap.value = tex; u.uFrames.value = frames; u.uMode.value = mode; u.uTint.value = tint; this.atlas = true; }
   spawn(x, y, z, vx, vy, vz, life, s0, s1, c0, c1, grav = 0, drag = 0, seed = -1) {
+    if (this.cap && this.alive + this.spawned >= this.cap) return; this.spawned++;
     const k = this.i; this.i = (this.i + 1) % this.n; const o = k * S, d = this.d;
     d[o] = x; d[o + 1] = y; d[o + 2] = z; d[o + 3] = vx; d[o + 4] = vy; d[o + 5] = vz;
     d[o + 6] = life; d[o + 7] = life; d[o + 8] = s0; d[o + 9] = s1;
@@ -46,7 +48,7 @@ class PPool {
     d[o + 18] = grav; d[o + 19] = drag; d[o + 20] = seed;
   }
   update(dt) {
-    const d = this.d, P = this.pos, C = this.col, Z = this.sz; let alive = 0;
+    const d = this.d, P = this.pos, C = this.col, Z = this.sz; let alive = 0; this.spawned = 0;
     for (let k = 0; k < this.n; k++) {
       const o = k * S; let life = d[o + 6];
       if (life <= 0) { if (Z[k] !== 0) Z[k] = 0; continue; }
@@ -104,7 +106,9 @@ export class FX {
     this.scorch = []; this.si = 0;
     const scMat = new THREE.MeshBasicMaterial({ map: scTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
     const scGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-    for (let i = 0; i < 70; i++) { const m = new THREE.Mesh(scGeo, scMat); m.visible = false; m.renderOrder = 1; scene.add(m); this.scorch.push(m); }
+    // pooled decals: one InstancedMesh each (scorch marks, bullet holes) instead of 70/120 meshes
+    this.scorchIM = new THREE.InstancedMesh(scGeo, scMat, 70); this.scorchIM.renderOrder = 1; this.scorchIM.frustumCulled = false; this.scorchIM.count = 70;
+    for (let i = 0; i < 70; i++) this.scorchIM.setMatrixAt(i, ZERO_M); scene.add(this.scorchIM); this.scorch = { length: 70 };
     // flash lights
     this.flashes = [];
     for (let i = 0; i < 3; i++) { const L = new THREE.PointLight(0xff8a3a, 0, 70, 1.3); scene.add(L); this.flashes.push({ L, t: 0, max: 1, I: 0 }); }
@@ -112,13 +116,22 @@ export class FX {
   }
   setBulletHole(tex) {
     const m = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }), g = new THREE.PlaneGeometry(0.35, 0.35);
-    this.holes = []; this.hi = 0; for (let i = 0; i < 120; i++) { const h = new THREE.Mesh(g, m); h.visible = false; this.scene.add(h); this.holes.push(h); }
+    const N = 120; this.holeIM = new THREE.InstancedMesh(g, m, N); this.holeIM.frustumCulled = false; this.holeIM.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < N; i++) this.holeIM.setMatrixAt(i, ZERO_M); this.scene.add(this.holeIM);
+    this.holes = Array.from({ length: N }, () => ({ visible: false, position: new THREE.Vector3() })); this.hi = 0; this._ho = new THREE.Object3D();
   }
   bulletHole(p, n) {
-    if (!this.holes) return; const h = this.holes[this.hi]; this.hi = (this.hi + 1) % this.holes.length;
-    h.position.copy(p).addScaledVector(n, 0.02); h.lookAt(p.x + n.x, p.y + n.y, p.z + n.z); h.rotateZ(Math.random() * 6); h.visible = true;
+    if (!this.holes) return; const i = this.hi, h = this.holes[i]; this.hi = (this.hi + 1) % this.holes.length;
+    const o = this._ho; o.position.copy(p).addScaledVector(n, 0.02); o.rotation.set(0, 0, 0); o.lookAt(p.x + n.x, p.y + n.y, p.z + n.z); o.rotateZ(Math.random() * 6); o.updateMatrix();
+    this.holeIM.setMatrixAt(i, o.matrix); this.holeIM.instanceMatrix.needsUpdate = true; h.position.copy(o.position); h.visible = true;
   }
-  clearHolesNear(b) { if (!this.holes) return; for (const h of this.holes) if (h.visible && h.position.x > b.x0 - 0.5 && h.position.x < b.x1 + 0.5 && h.position.z > b.z0 - 0.5 && h.position.z < b.z1 + 0.5) h.visible = false; }
+  clearHolesNear(b) { if (!this.holes) return; this.holes.forEach((h, i) => { if (h.visible && h.position.x > b.x0 - 0.5 && h.position.x < b.x1 + 0.5 && h.position.z > b.z0 - 0.5 && h.position.z < b.z1 + 0.5) { h.visible = false; this.holeIM.setMatrixAt(i, ZERO_M); this.holeIM.instanceMatrix.needsUpdate = true; } }); }
+  // graphics tier: particle caps + how many flash lights exist (changing light count recompiles shaders, so only on a tier change)
+  setQuality(t) {
+    this.add.cap = t.addCap; this.smk.cap = t.smkCap; this.q = t.fxQ;
+    this.flashes.forEach((f, i) => { f.L.visible = i < t.flashLights; });
+    this.activeFlashes = Math.max(1, t.flashLights);
+  }
   setScale(h, fov) { const s = h / (2 * Math.tan(fov * Math.PI / 360)); this.add.mat.uniforms.uScale.value = s; this.smk.mat.uniforms.uScale.value = s; }
   // --- primitives
   fire(x, y, z, k = 1, up = 3) {
@@ -159,8 +172,8 @@ export class FX {
       d.v.set(rand(-1, 1) * power, rand(0.4, 1.2) * power, rand(-1, 1) * power); d.r.set(rand(0, 6), rand(0, 6), rand(0, 6)); d.w.set(rand(-8, 8), rand(-8, 8), rand(-8, 8)); d.s = size * rand(0.4, 1.4);
     }
   }
-  scorchAt(x, z, r) { const m = this.scorch[this.si]; this.si = (this.si + 1) % this.scorch.length; m.position.set(x, 0.03 + this.si * 0.0004, z); m.scale.set(r * 2, 1, r * 2); m.rotation.y = rand(0, 6); m.visible = true; }
-  flash(p, I = 60, dur = 0.35) { const f = this.flashes[this.fi]; this.fi = (this.fi + 1) % this.flashes.length; f.L.position.copy(p); f.t = dur; f.max = dur; f.I = I; f.L.intensity = I; }
+  scorchAt(x, z, r) { const i = this.si; this.si = (this.si + 1) % 70; const o = this._so || (this._so = new THREE.Object3D()); o.position.set(x, 0.03 + this.si * 0.0004, z); o.scale.set(r * 2, 1, r * 2); o.rotation.set(0, rand(0, 6), 0); o.updateMatrix(); this.scorchIM.setMatrixAt(i, o.matrix); this.scorchIM.instanceMatrix.needsUpdate = true; this.scorchCount = Math.min(70, (this.scorchCount || 0) + 1); }
+  flash(p, I = 60, dur = 0.35) { const f = this.flashes[this.fi % (this.activeFlashes || this.flashes.length)]; this.fi = (this.fi + 1) % (this.activeFlashes || this.flashes.length); f.L.position.copy(p); f.t = dur; f.max = dur; f.I = I; f.L.intensity = I; }
   addShake(a) { this.shake = Math.min(2.2, this.shake + a); }
   explosion(p, scale = 1, opts = {}) {
     const k = scale, q = this.q > 0.6 ? 1 : 0.5;

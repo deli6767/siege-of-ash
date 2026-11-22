@@ -15,11 +15,12 @@ export function makePlayer(id = 'local', slot = 0) {
     x: 0, z: 150, y: 0, vy: 0, eye: 1.7, yaw: 0, pitch: 0, hp: 100, maxHp: 100, alive: true, downed: false, bleedT: 0, giveUpT: 0, hidden: false,
     allyReviveT: 0, reviver: null, reviverT: 0, revivedByName: null,
     weapon: 0, ammo: WEAPONS.map(w => ({ mag: w.mag, res: w.res })), reloadT: 0, fireT: 0, moving: false, lastHit: -99, hitDir: 0,
-    reviveT: 0, reviveTarget: null, recoil: 0, bob: 0, grounded: true, strikeCd: 10, flameOn: false,
+    reviveT: 0, reviveTarget: null, recoil: 0, bob: 0, grounded: true, strikeCd: 10, heliCd: 20, flameOn: false, ads: false, adsK: 0,
   };
 }
 
 const _d = new THREE.Vector3(), _d2 = new THREE.Vector3(), _o = new THREE.Vector3();
+export const adsApproach = (k, t, dt) => t > k ? Math.min(t, k + dt * 7) : Math.max(t, k - dt * 9); // ~0.14 s in, 0.11 s out
 export function aimDir(p, out = _d) { const cp = Math.cos(p.pitch); return out.set(-Math.sin(p.yaw) * cp, Math.sin(p.pitch), -Math.cos(p.yaw) * cp); }
 
 function faceNormal(b, p) {
@@ -48,11 +49,13 @@ export class PlayerCtl {
   updatePlayer(p, dt, inp, isLocal = true) {
     const G = this.G, W = G.world;
     const tell = (text, kind) => { if (isLocal) G.msg(text, kind); else G.coop?.sendFxTo(p.id, { k: 'msg', text, kind }); };
-    if (!p.alive) { p.flameOn = false; p.moving = false; return; }
+    if (!p.alive) { p.flameOn = false; p.moving = false; p.ads = false; p.adsK = 0; return; }
     // look
     if (isLocal) { p.yaw -= inp.lookX; p.pitch = clamp(p.pitch - inp.lookY, -1.45, 1.45); }
-    // move
-    const sprint = inp.sprint && inp.moveY > 0 && !inp.fire, sp = sprint ? 10 : 6.5;
+    // aim down sights (local: RMB / touch AIM; remote co-op players: their alt button while on foot)
+    p.ads = !!(isLocal ? inp.ads : inp.alt) && p.alive; p.adsK = adsApproach(p.adsK || 0, p.ads ? 1 : 0, dt);
+    // move (ADS: no sprint, ~55% speed)
+    const sprint = inp.sprint && inp.moveY > 0 && !inp.fire && !p.ads, sp = (sprint ? 10 : 6.5) * (1 - 0.45 * p.adsK);
     const f = inp.moveY || 0, s = inp.moveX || 0, sy = Math.sin(p.yaw), cy = Math.cos(p.yaw);
     let vx = (-sy * f + cy * s), vz = (-cy * f - sy * s); const l = Math.hypot(vx, vz); if (l > 1) { vx /= l; vz /= l; }
     p.moving = l > 0.1;
@@ -93,7 +96,7 @@ export class PlayerCtl {
       if (p.reviveTarget !== best) { p.reviveTarget = best; p.reviveT = 0; }
       p.reviveT += dt;
       if (p.reviveT >= 1.6) {
-        G.prog?.add(30, 'revive');
+        G.prog?.add(15, 'revive');
         if (best.eye !== undefined) G.coop.reviveFriend(best, p.name || 'A teammate', false);
         else { best.state = 'alive'; best.hp = 60; best.downT = 0; G.stats.revives++; if (isLocal) G.audio.revive(); tell('Ally revived!', 'good'); }
         p.reviveTarget = null; p.reviveT = 0;
@@ -120,15 +123,16 @@ export class PlayerCtl {
   hitmark(p, isLocal, head) { const G = this.G; if (isLocal) { G.hud.hitmark(head); G.audio.hitmark(); } else G.coop?.sendFxTo(p.id, { k: 'hitmark', head: !!head }); }
   rifle(p = this.G.player, isLocal = true) {
     const G = this.G, a = p.ammo[0]; a.mag--;
-    const spread = p.moving ? 0.022 : 0.008, dir = aimDir(p).clone();
+    const ak = p.adsK || 0, steady = G.mods?.adsZoom > 2 ? 0.22 : 0.3; // ADS: much tighter spread (Marksman optics tighter still)
+    const spread = (p.moving ? 0.022 : 0.008) * (1 - (1 - steady) * ak), dir = aimDir(p).clone();
     dir.x += rand(-spread, spread); dir.y += rand(-spread, spread); dir.z += rand(-spread, spread); dir.normalize();
     const o = this.eyePos(p, isLocal), r = G.combat.hitscan(o, dir, 170, 'ally'), m = this.muzzlePos(isLocal ? null : p).clone();
-    G.fx.tracer(m, r.point, [1, 0.9, 0.55], 0.05); G.fx.muzzle(m, dir); p.recoil = Math.min(1, p.recoil + 0.35);
-    if (isLocal) { G.audio.rifle(); p.pitch += 0.006; p.yaw += rand(-0.002, 0.002); G.muzzleT = 0.05; } else G.audio.distantShot(G.camera.position.distanceTo(m));
+    G.fx.tracer(m, r.point, [1, 0.9, 0.55], 0.05); G.fx.muzzle(m, dir); p.recoil = Math.min(1, p.recoil + 0.35 * (1 - 0.55 * ak));
+    if (isLocal) { G.audio.rifle(); p.pitch += 0.006 * (1 - 0.6 * ak); p.yaw += rand(-0.002, 0.002) * (1 - 0.6 * ak); G.muzzleT = 0.05; } else G.audio.distantShot(G.camera.position.distanceTo(m));
     G.coop?.emitFx({ k: 'muzzle', x: +m.x.toFixed(2), y: +m.y.toFixed(2), z: +m.z.toFixed(2), dx: +dir.x.toFixed(3), dy: +dir.y.toFixed(3), dz: +dir.z.toFixed(3), big: false, by: p.id });
     G.coop?.emitFx({ k: 'tracer', ax: +m.x.toFixed(2), ay: +m.y.toFixed(2), az: +m.z.toFixed(2), bx: +r.point.x.toFixed(2), by: +r.point.y.toFixed(2), bz: +r.point.z.toFixed(2), col: [1, 0.9, 0.55], dur: 0.05 });
     G.stats.shots++; G.noise = { x: p.x, z: p.z, t: G.t };
-    if (r.type === 'unit') { const head = r.point.y > 1.5 * (r.u.kind === 'heavy' ? 1.14 : 1); G.lastHead = head; G.combat.damageUnit(r.u, (head ? 80 : 34) * (G.mods?.rifleDmg || 1), 'player'); G.lastHead = false; G.fx.blood(r.point); G.coop?.emitFx({ k: 'blood', x: r.point.x, y: r.point.y, z: r.point.z }); this.hitmark(p, isLocal, head); }
+    if (r.type === 'unit') { const head = r.point.y - (r.u.y || 0) > 1.5 * (r.u.kind === 'heavy' ? 1.14 : 1); G.lastHead = head; G.combat.damageUnit(r.u, (head ? 80 : 34) * (G.mods?.rifleDmg || 1), 'player'); G.lastHead = false; G.fx.blood(r.point); G.coop?.emitFx({ k: 'blood', x: r.point.x, y: r.point.y, z: r.point.z }); this.hitmark(p, isLocal, head); }
     else if (r.type === 'barrel') G.combat.damageBarrel(r.barrel, 13, 'player');
     else if (r.type === 'tank') { G.tanks.damage(r.tank, 34, 'rifle'); G.fx.hit(r.point, undefined, 8); this.hitmark(p, isLocal, false); }
     else if (r.type === 'building') { G.fx.hit(r.point, undefined, 5); G.fx.bulletHole(r.point, faceNormal(r.b, r.point)); G.fx.dust(r.point.x, r.point.y, r.point.z, 0.25); damageBuilding(G, r.b, 0.6, 0, 'player'); G.coop?.emitFx({ k: 'hit', x: r.point.x, y: r.point.y, z: r.point.z, n: 5 }); }
@@ -144,7 +148,7 @@ export class PlayerCtl {
     if (isLocal) { G.audio.launcher(); G.muzzleT = 0.07; p.pitch += 0.03; G.fx.addShake(0.15); }
   }
   flame(dt, p = this.G.player, isLocal = true) {
-    const G = this.G, a = p.ammo[1], W = G.world, R = WEAPONS[1].range;
+    const G = this.G, a = p.ammo[1], W = G.world, ak = p.adsK || 0, R = WEAPONS[1].range * (1 + 0.1 * ak), cone = 0.9 + 0.05 * ak, jit = 1 - 0.5 * ak; // ADS tightens the cone
     a.mag = Math.max(0, a.mag - dt * 11); p.flameOn = true; G.stats.flameTime += dt; G.noise = { x: p.x, z: p.z, t: G.t };
     const dir = aimDir(p).clone(), m = this.muzzlePos(isLocal ? null : p).clone();
     G.fx.flame(m, dir, R); p.recoil = 0.15 + Math.random() * 0.1;
@@ -153,15 +157,15 @@ export class PlayerCtl {
     const o = this.eyePos(p, isLocal);
     for (const u of G.units) {
       if (u.team === 'ally' || u.state !== 'alive') continue;
-      const dx = u.x - o.x, dz = u.z - o.z, dy = 1.1 - o.y, d = Math.hypot(dx, dy, dz); if (d > R) continue;
-      const cos = (dx * dir.x + dy * dir.y + dz * dir.z) / d; if (cos < 0.9) continue;
-      if (!W.los(o.x, o.y, o.z, u.x, 1.1, u.z)) continue;
+      const dx = u.x - o.x, dz = u.z - o.z, dy = (u.y || 0) + 1.1 - o.y, d = Math.hypot(dx, dy, dz); if (d > R) continue;
+      const cos = (dx * dir.x + dy * dir.y + dz * dir.z) / d; if (cos < cone) continue;
+      if (!W.los(o.x, o.y, o.z, u.x, (u.y || 0) + 1.1, u.z)) continue;
       G.combat.damageUnit(u, 55 * tick, 'player', true); u.burnT = 3; u.burnSrc = 'fireP';
     }
     // buildings: several rays in the cone
     const hitB = new Set();
     for (let k = 0; k < 5; k++) {
-      const d2 = dir.clone(); if (k) { d2.x += rand(-0.15, 0.15); d2.y += rand(-0.12, 0.12); d2.z += rand(-0.15, 0.15); d2.normalize(); }
+      const d2 = dir.clone(); if (k) { d2.x += rand(-0.15, 0.15) * jit; d2.y += rand(-0.12, 0.12) * jit; d2.z += rand(-0.15, 0.15) * jit; d2.normalize(); }
       const h = W.raycast(o.x, o.y, o.z, o.x + d2.x * R, o.y + d2.y * R, o.z + d2.z * R);
       if (h && !hitB.has(h.b)) { hitB.add(h.b); damageBuilding(G, h.b, 3 * tick * 10 / 5, 70 * tick, 'player'); }
     }

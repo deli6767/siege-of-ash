@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { World, CP_DEFS, KEEP_POS, GATE_ID, BOUNDS } from './world.js';
 import { Tanks } from './tanks.js';
-import { Progression, UNLOCKS, xpFor, MAX_LEVEL } from './progression.js';
+import { Progression, UNLOCKS, xpFor, MAX_LEVEL, XP } from './progression.js';
 import { FX } from './fx.js';
 import { audio } from './audio.js';
 import { updateBuildings, FireLights, ignite, damageBuilding } from './fire.js';
@@ -16,16 +16,21 @@ import { Touch } from './touch.js';
 import { loadAssets } from './assets.js';
 import { Coop, parseRoomLink } from './net-coop.js';
 import { Campaign, DISTRICTS } from './campaign.js';
+import { Gfx, savedPref, TIERS } from './gfx.js';
+import { Heli } from './heli.js';
 
 const Q = new URLSearchParams(location.search);
-const opts = { fresh: Q.has('fresh'), noTanks: Q.has('notanks'), quality: Q.get('quality') === 'low' ? 0.5 : 1, strike: Q.get('strike') || 'jet', test: Q.has('test'), campaign: !Q.has('test') || Q.has('campaign'), mute: Q.has('mute'), seed: +(Q.get('seed') || 7) };
+// graphics: ?quality=low|med|high pins a tier (no auto); otherwise the saved menu choice (default Auto). Tests pin High.
+const QP = ['low', 'med', 'high'].includes(Q.get('quality')) ? Q.get('quality') : null;
+const GFX_PREF = QP || (Q.has('test') && !Q.has('autoq') ? 'high' : savedPref());
+const opts = { fresh: Q.has('fresh'), noTanks: Q.has('notanks'), quality: GFX_PREF === 'low' ? 0.5 : 1, gfxPref: GFX_PREF, gfxAuto: !QP, strike: Q.get('strike') || 'jet', test: Q.has('test'), campaign: !Q.has('test') || Q.has('campaign'), mute: Q.has('mute'), seed: +(Q.get('seed') || 7) };
 const $ = id => document.getElementById(id);
 // co-op: an invite link (#room=CODE, optional seed) must be parsed before the World is generated so every peer builds the same city
 const LINK = parseRoomLink(); if (LINK.seed) opts.seed = LINK.seed;
 
 // ---------- renderer / scene
-const renderer = new THREE.WebGLRenderer({ antialias: opts.quality > 0.6, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, opts.quality > 0.6 ? 1.5 : 1));
+const renderer = new THREE.WebGLRenderer({ antialias: GFX_PREF === 'high' && !Q.has('test'), powerPreference: 'high-performance' }); // MSAA only when High is picked explicitly
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
@@ -33,7 +38,8 @@ $('stage').appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 const FOG = new THREE.Color(0x4a3428);
 scene.fog = new THREE.FogExp2(FOG, 0.0042); scene.background = FOG.clone();
-const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.1, 1200); camera.rotation.order = 'YXZ'; scene.add(camera);
+const BASE_FOV = 72;
+const camera = new THREE.PerspectiveCamera(BASE_FOV, innerWidth / innerHeight, 0.1, 1200); camera.rotation.order = 'YXZ'; scene.add(camera);
 
 // sky dome (dusk gradient)
 {
@@ -47,7 +53,7 @@ const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.1, 12
 }
 const hemi = new THREE.HemisphereLight(0xffb98a, 0x2a2018, 1.25); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffa060, 2.2); sun.position.set(120, 90, 60); sun.castShadow = true;
-sun.shadow.mapSize.set(opts.quality > 0.6 ? 2048 : 1024, opts.quality > 0.6 ? 2048 : 1024); const sc = sun.shadow.camera; sc.left = -90; sc.right = 90; sc.top = 90; sc.bottom = -90; sc.near = 10; sc.far = 400; sun.shadow.bias = -0.0008;
+sun.shadow.mapSize.set(1024, 1024); const sc = sun.shadow.camera; sc.left = -75; sc.right = 75; sc.top = 75; sc.bottom = -75; sc.near = 10; sc.far = 400; sun.shadow.bias = -0.0008;
 scene.add(sun); scene.add(sun.target);
 
 // ---------- game state
@@ -59,24 +65,24 @@ const G = window.G = {
   players: {},
 };
 audio.enabled = !opts.mute;
-G.fx = new FX(scene, camera, opts.quality); G.fx.setScale(innerHeight * Math.min(devicePixelRatio, 1.5), camera.fov);
+G.fx = new FX(scene, camera, opts.quality); G.fx.setScale(innerHeight * renderer.getPixelRatio(), camera.fov);
 G.world = new World(scene, opts.seed, opts.quality);
-G.fireLights = new FireLights(scene, opts.quality > 0.6 ? 5 : 3);
-G.combat = new Combat(G); G.army = new Army(G); G.soldiers = G.renderer_soldiers = new SoldierRenderer(scene); G.tanks = new Tanks(G); G.noTanks = opts.noTanks;
+G.fireLights = new FireLights(scene, 4);
+G.combat = new Combat(G); G.army = new Army(G); G.soldiers = G.renderer_soldiers = new SoldierRenderer(scene); G.soldiers.cam = camera.position; G.tanks = new Tanks(G); G.noTanks = opts.noTanks;
 G.player = makePlayer(); G.players.local = G.player; G.pc = new PlayerCtl(G);
-G.jet = new Jet(G); G.hud = new HUD(G); G.map = new TacMap(G);
+G.jet = new Jet(G); G.heli = new Heli(G); G.hud = new HUD(G); G.map = new TacMap(G);
 G.prog = new Progression(G, opts.fresh || opts.test); G.prog.apply(); G.player.hp = G.player.maxHp; CAPS.ally = 36 + (G.mods.squad || 0);
 G.campaign = new Campaign(G, opts.campaign); G.Campaign = Campaign;
 G.msg = (t, k) => G.hud.msg(t, k);
 // every player in the match (solo: just you). onFoot = alive, visible and not flying a jet.
 G.allPlayers = () => Object.values(G.players);
-G.onFoot = p => p === G.player ? (G.mode === 'play' && p.alive && !p.hidden) : (p.mode !== 'jet' && p.alive && !p.hidden && !p.downed);
+G.onFoot = p => p === G.player ? (G.mode === 'play' && p.alive && !p.hidden) : (p.mode !== 'jet' && p.mode !== 'heli' && p.alive && !p.hidden && !p.downed);
 G.burnPct = () => Math.round(G.world.buildings.filter(b => b.collapsed).length / G.world.totalBuildings * 100);
-G.onKill = (u) => { const k = u.kind === 'heavy' ? 40 : u.kind === 'elite' ? 25 : 10; G.prog.add(k + (G.lastHead ? 5 : 0), u.kind === 'rifle' ? (G.lastHead ? 'headshot' : '') : u.kind); };
+G.onKill = (u) => { const k = XP[u.kind] || XP.kill; G.prog.add(k + (G.lastHead ? XP.headshot : 0), u.kind === 'rifle' ? (G.lastHead ? 'headshot' : '') : u.kind); };
 G.onKeepDestroyed = () => { if (G.coop?.isClient) return; setTimeout(() => endGame(true, 'The keep burns. The city is yours.'), 2500); };
 // No lives: going down = downed state. Nearby allied bots run over and revive you (1.6s hold);
 // otherwise you bleed out after BLEED_TIME (or hold Space to give up) and respawn at your most recently captured checkpoint.
-export const BLEED_TIME = 10, REVIVE_TIME = 1.6, REVIVER_RADIUS = 30;
+export const BLEED_TIME = 10, REVIVE_TIME = 1.6, REVIVER_RADIUS = 45;
 Object.assign(G, { BLEED_TIME, REVIVE_TIME, REVIVER_RADIUS });
 G.playerDied = () => {
   const p = G.player;
@@ -126,6 +132,7 @@ function updateDowned(dt) {
   $('giveUp').style.setProperty('--g', Math.min(1, p.giveUpT / 0.8));
   $('respawnAt').textContent = G.respawnPoint().name;
 }
+G.VERSION = 'v0.4';
 G.army.initial();
 G.world.cps[0].capturedAt = 0;
 G.player.x = 0; G.player.z = CP_DEFS[0].z - 10;
@@ -146,12 +153,35 @@ vm.scale.setScalar(0.55);
 // muzzle flash sprite (Greg's spr_muzzle_flash when loaded, else a soft glow)
 const flashMat = new THREE.SpriteMaterial({ color: 0xffd9a0, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, transparent: true });
 const flashSpr = new THREE.Sprite(flashMat); flashSpr.scale.set(0.35, 0.35, 1); flashSpr.visible = false; flashSpr.renderOrder = 10; camera.add(flashSpr);
+// graphics tiers (after the flamethrower pilot light exists: it is a shader-wide point light, so only High keeps it)
+G.resized = () => { G.fx.setScale(innerHeight * renderer.getPixelRatio(), camera.fov); };
+G.gfx = new Gfx(G, { renderer, sun, scene, pilot }, opts.gfxPref, opts.gfxAuto);
 G.setMuzzleSprite = t => { flashMat.map = t; flashMat.color.set(0xffffff); flashMat.needsUpdate = true; };
+
+// ---------- grenade-launcher ADS: predicted arc + landing marker (same physics as combat.js: v = 40*aim + 2.5 up, g = 16)
+const arcN = 48, arcPos = new Float32Array(arcN * 3), arcGeo = new THREE.BufferGeometry(); arcGeo.setAttribute('position', new THREE.BufferAttribute(arcPos, 3));
+const arcLine = new THREE.Line(arcGeo, new THREE.LineDashedMaterial({ color: 0xffd38a, dashSize: 0.8, gapSize: 0.5, transparent: true, opacity: 0.9, depthTest: false })); arcLine.frustumCulled = false; arcLine.renderOrder = 9; arcLine.visible = false; scene.add(arcLine);
+const arcMark = new THREE.Mesh(new THREE.RingGeometry(1.2, 1.6, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffb030, transparent: true, opacity: 0.85, depthTest: false })); arcMark.renderOrder = 9; arcMark.visible = false; scene.add(arcMark);
+const _av = new THREE.Vector3(), _ap = new THREE.Vector3(), _an = new THREE.Vector3();
+function updateArc() {
+  const p = G.player, on = G.mode === 'play' && p.alive && p.weapon === 2 && (p.adsK || 0) > 0.5; arcLine.visible = arcMark.visible = on; G.arcInfo = null; if (!on) return;
+  _ap.copy(G.pc.muzzlePos()); _av.copy(aimDir(p)).multiplyScalar(40); _av.y += 2.5; let n = 0, hit = null; const dt = 0.05;
+  for (; n < arcN; n++) {
+    arcPos[n * 3] = _ap.x; arcPos[n * 3 + 1] = _ap.y; arcPos[n * 3 + 2] = _ap.z; if (hit) break;
+    _av.y -= 16 * dt; _an.copy(_ap).addScaledVector(_av, dt);
+    const bh = G.world.raycast(_ap.x, _ap.y, _ap.z, _an.x, _an.y, _an.z); if (bh) { hit = _ap.clone().lerp(_an, bh.t); _ap.copy(hit); continue; }
+    if (_an.y <= 0.15) { const k = (_ap.y - 0.15) / Math.max(1e-4, _ap.y - _an.y); hit = _ap.clone().lerp(_an, k); _ap.copy(hit); continue; }
+    _ap.copy(_an);
+  }
+  arcGeo.setDrawRange(0, Math.min(arcN, n + 1)); arcGeo.attributes.position.needsUpdate = true; arcLine.computeLineDistances();
+  if (hit) { arcMark.position.set(hit.x, Math.max(0.2, hit.y + 0.05), hit.z); arcMark.scale.setScalar(G.mods?.glBlast || 1); G.arcInfo = { x: hit.x, y: hit.y, z: hit.z, pts: n + 1 }; } else arcMark.visible = false;
+  arcMark.material.opacity = 0.6 + Math.sin(G.t * 10) * 0.25;
+}
 
 // ---------- input
 const keys = new Set(); let mdx = 0, mdy = 0, lmb = false, rmb = false, eTap = false;
 const SENS = 0.0022;
-const inp = { moveX: 0, moveY: 0, lookX: 0, lookY: 0, fire: false, alt: false, sprint: false, jump: false, use: false, reload: false };
+const inp = { moveX: 0, moveY: 0, lookX: 0, lookY: 0, fire: false, alt: false, ads: false, sprint: false, jump: false, down: false, use: false, reload: false };
 G.input = inp; G.keys = keys; G.touch = new Touch(G);
 addEventListener('keydown', e => {
   if (e.repeat && !['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'ShiftLeft'].includes(e.code)) return;
@@ -161,6 +191,7 @@ addEventListener('keydown', e => {
   if (G.mapOpen) { const n = { Digit1: -1, Digit2: 0, Digit3: 1, Digit4: 2 }[e.code]; if (n !== undefined) G.map.select(n); return; }
   if (e.code === 'Digit1') G.pc.switchWeapon(0); if (e.code === 'Digit2') G.pc.switchWeapon(1); if (e.code === 'Digit3') G.pc.switchWeapon(2);
   if (e.code === 'Digit4' || e.code === 'KeyT') { if (G.mode === 'jet') G.jet.end(); else G.jet.call(); }
+  if (e.code === 'Digit5' || e.code === 'KeyG') { if (G.mode === 'heli') G.heli.end(); else G.heli.call(); }
   if (e.code === 'KeyV' && G.mode === 'jet') G.jet.cockpit = !G.jet.cockpit;
   if (e.code === 'KeyR') G.pc.reload();
   if (e.code === 'KeyQ') { const p = G.player; G.pc.switchWeapon((p.weapon + 1) % 3); }
@@ -194,6 +225,11 @@ function gatherInput() {
   inp.lookX = mdx * SENS + t.lookX; inp.lookY = mdy * SENS + t.lookY; mdx = mdy = 0; t.lookX = t.lookY = 0;
   inp.fire = lmb || t.fire || (G.testFire || false); inp.alt = rmb || t.alt || (G.testAlt || false);
   inp.sprint = keys.has('ShiftLeft') || keys.has('ShiftRight'); inp.jump = keys.has('Space'); inp.use = keys.has('KeyE') || t.use || !!G.testUse;
+  inp.down = keys.has('KeyC') || keys.has('ControlLeft') || !!t.down;
+  // aim down sights: hold RMB (or the touch AIM toggle) - on foot only; RMB stays missiles/rockets in the jet and gunship
+  if (t.ads && (G.mode !== 'play' || !G.player.alive)) t.setAds?.(false);
+  inp.ads = G.mode === 'play' && G.player.alive && !G.mapOpen && (rmb || t.ads || !!G.testAds);
+  if (inp.ads || (G.player.adsK || 0) > 0.05) { const k = 1 - 0.5 * (G.player.adsK || 0); inp.lookX *= k; inp.lookY *= k; } // lower sensitivity while aiming
   inp.reload = false;
   if (G.mapOpen) { inp.moveX = inp.moveY = inp.lookX = inp.lookY = 0; inp.fire = inp.alt = inp.use = false; }
 }
@@ -212,7 +248,7 @@ function updateCheckpoints(dt) {
     if (diff !== 0 && !(c.id === 0 && diff < 0 && e < 3) && !(c.locked && diff > 0)) {
       const rate = 0.09 * Math.min(4, Math.abs(diff)) * (c.id === GATE_ID ? 0.7 : 1);
       const before = c.owner; c.prog = Math.max(-1, Math.min(1, c.prog + Math.sign(diff) * rate * dt));
-      if (c.prog >= 1 && c.owner !== 'ally') { c.owner = 'ally'; c.capturedAt = G.t; G.stats.captures++; G.prog.add(100, 'capture'); audio.capture(true); G.msg(`${c.name} captured! Reinforcements will deploy here`, 'big'); G.coop?.emitFx({ k: 'msg', text: `${c.name} captured! Reinforcements will deploy here`, kind: 'big' }); G.world.colorCP(c); onOwnerChange(c); }
+      if (c.prog >= 1 && c.owner !== 'ally') { c.owner = 'ally'; c.capturedAt = G.t; G.stats.captures++; G.prog.add(XP.capture, 'capture'); audio.capture(true); G.msg(`${c.name} captured! Reinforcements will deploy here`, 'big'); G.coop?.emitFx({ k: 'msg', text: `${c.name} captured! Reinforcements will deploy here`, kind: 'big' }); G.world.colorCP(c); onOwnerChange(c); }
       else if (c.prog <= -1 && c.owner !== 'enemy') { c.owner = 'enemy'; audio.capture(false); G.msg(`${c.name} was lost!`, 'warn'); G.coop?.emitFx({ k: 'msg', text: `${c.name} was lost!`, kind: 'warn' }); G.world.colorCP(c); onOwnerChange(c); }
       else if (Math.abs(c.prog) < 0.999 && ((before === 'ally' && c.prog < 0) || (before === 'enemy' && c.prog > 0))) { c.owner = 'neutral'; G.world.colorCP(c); }
     }
@@ -230,8 +266,8 @@ function onOwnerChange(c) {
 function endGame(win, why) {
   if (G.over) return; G.over = true; G.win = win; if (document.pointerLockElement) document.exitPointerLock();
   if (G.campaign?.enabled && !G.coop?.isClient) Campaign.clear(); // the campaign is over either way
-  if (win) G.prog.add(300, 'victory'); audio.sting(win); audio.stopTanks();
-  if (G.mode === 'jet' && !G.coop?.isClient) G.jet.end(); G.toggleMap(false);
+  if (win) G.prog.add(XP.victory, 'victory'); audio.sting(win); audio.stopTanks();
+  if (G.mode === 'jet' && !G.coop?.isClient) G.jet.end(); if (G.mode === 'heli' && !G.coop?.isClient) G.heli.end(); G.toggleMap(false);
   if (G.coop?.isHost) G.coop.broadcastEnd(win, why); // carries the last XP/FX events so clients' end screens match
   const s = G.stats;
   $('endTitle').textContent = win ? 'VICTORY' : 'DEFEAT'; $('endTitle').className = win ? 'win' : 'lose'; $('endWhy').textContent = why;
@@ -248,23 +284,29 @@ const eul = new THREE.Euler(0, 0, 0, 'YXZ');
 function updateCamera(dt) {
   const p = G.player, fx = G.fx;
   if (G.mode === 'jet') { G.jet.camera(camera, dt); vm.visible = false; }
+  else if (G.mode === 'heli') { G.heli.camera(camera, dt); vm.visible = false; }
   else {
-    vm.visible = p.alive && !G.over;
+    vm.visible = p.alive && !G.over && !(p.weapon === 0 && (p.adsK || 0) > 0.85); // rifle scope view hides the gun model
     const bob = p.moving && p.grounded ? Math.sin(p.bob) * 0.05 : 0;
     camera.position.set(p.x, p.y + p.eye + bob, p.z);
     eul.set(p.pitch + p.recoil * 0.02, p.yaw, 0); camera.rotation.copy(eul);
     if (!p.alive) { camera.position.y = 0.45; camera.rotation.set(0.35, p.yaw, 0.45, 'YXZ'); }
     vms.forEach((v, i) => v.visible = i === p.weapon);
     const rl = p.reloadT > 0 ? Math.sin(Math.min(1, p.reloadT) * Math.PI) : 0;
-    vm.position.set(0.19 + Math.cos(p.bob * 0.5) * 0.008, -0.17 + Math.abs(Math.sin(p.bob * 0.5)) * 0.008 - rl * 0.1, -0.24 + p.recoil * 0.04);
+    const ak = p.adsK || 0, bobA = 1 - ak * 0.85; // ADS: weapon slides to the centre line, bob mostly gone
+    vm.position.set((0.19 + Math.cos(p.bob * 0.5) * 0.008 * bobA) * (1 - ak) , -0.17 + ak * 0.055 + Math.abs(Math.sin(p.bob * 0.5)) * 0.008 * bobA - rl * 0.1, -0.24 + ak * 0.03 + p.recoil * 0.04 * (1 - ak * 0.6));
     G.muzzleT = (G.muzzleT || 0) - dt; flashSpr.visible = G.muzzleT > 0 && p.weapon !== 1;
     if (flashSpr.visible) { const z = p.weapon === 0 ? 0.71 : 0.62; flashSpr.position.set(vm.position.x, vm.position.y + 0.008, vm.position.z - z * 0.62 - 0.05); flashSpr.material.rotation = Math.random() * 6; const sc = (p.weapon === 2 ? 0.4 : 0.26) * (0.8 + Math.random() * 0.4); flashSpr.scale.set(sc, sc, 1); }
     vm.rotation.set(rl * 0.6 + p.recoil * 0.05, 0, 0);
     pilot.intensity = p.flameOn ? 3 : 0.6;
   }
+  updateArc();
   if (fx.shake > 0) { const s = fx.shake * fx.shake * 0.25; camera.position.x += (Math.random() - 0.5) * s; camera.position.y += (Math.random() - 0.5) * s; camera.position.z += (Math.random() - 0.5) * s; camera.rotation.z += (Math.random() - 0.5) * s * 0.05; }
   // shadow camera follows the view
-  const tgt = G.mode === 'jet' ? G.jet.reticle.position : camera.position;
+  const tgt = G.mode === 'jet' ? G.jet.reticle.position : G.mode === 'heli' ? G.heli.mesh.position : camera.position;
+  // ADS zoom (smooth FOV): rifle 1.8x (2.4x with Marksman optics), launcher 1.35x, flamethrower 1.12x
+  const zoom = G.mode === 'play' ? [G.mods?.adsZoom || 1.8, 1.12, 1.35][p.weapon] : 1, fov = BASE_FOV / (1 + (zoom - 1) * (G.mode === 'play' ? (p.adsK || 0) : 0));
+  if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); G.resized(); }
   sun.position.set(tgt.x + 120, G.sunY || 90, tgt.z + 60); sun.target.position.set(tgt.x, 0, tgt.z);
   camera.userData.sky.position.copy(camera.position);
 }
@@ -276,8 +318,9 @@ function step(dt) {
     G.coop.stepClient(dt, inp);
     G.tanks.update(dt); G.combat.updateMortars(dt); G.world.updateMedkits(dt, G.t);
   } else {
-    if (G.mode === 'play') { G.pc.update(dt, inp); updateDowned(dt); if (p.strikeCd > 0) p.strikeCd -= dt; }
-    G.jet.update(dt, inp);
+    if (G.mode === 'play') { G.pc.update(dt, inp); updateDowned(dt); }
+    if (G.mode !== 'jet' && p.strikeCd > 0) p.strikeCd -= dt; if (G.mode !== 'heli' && p.heliCd > 0) p.heliCd -= dt;
+    G.jet.update(dt, inp); G.heli.update(dt, inp);
     G.army.update(dt); G.tanks.update(dt); G.combat.updateProjectiles(dt); G.world.updateMedkits(dt, G.t);
     updateBuildings(G, dt); updateCheckpoints(dt); G.campaign.update(dt);
     G.coop?.stepHost(dt);
@@ -290,11 +333,11 @@ function step(dt) {
 G.step = (secs, dt = 1 / 30) => { for (let t = 0; t < secs; t += dt) step(dt); };
 G.gatherInput = gatherInput;
 
-let last = performance.now(), fpsAcc = 0, fpsN = 0;
+let last = performance.now(), fpsAcc = 0, fpsN = 0, rawDt = 0;
 G.fps = 0;
 function frame(now) {
   requestAnimationFrame(frame);
-  let dt = Math.min(0.05, (now - last) / 1000); last = now;
+  rawDt = (now - last) / 1000; let dt = Math.min(0.05, rawDt); last = now;
   fpsAcc += dt; fpsN++; if (fpsAcc > 1) { G.fps = Math.round(fpsN / fpsAcc); fpsAcc = 0; fpsN = 0; $('fps').textContent = G.fps + ' fps'; }
   if (G.mode !== 'menu' && !G.paused) {
     gatherInput();
@@ -310,8 +353,8 @@ function frame(now) {
   G.fx.update(dt); G.fireLights.update(G, dt);
   if (G.heroes) G.heroes.update(dt);
   G.soldiers.update(G.coop?.active ? [...G.units, ...G.coop.remoteSoldierUnits()] : G.units, G.t);
-  G.lodT = (G.lodT || 0) - dt; if (G.lodT <= 0) { G.lodT = 0.5; G.world.updateLOD(camera.position.x, camera.position.z, opts.quality > 0.6 ? 160 : 110); updateLighting(); }
-  audio.setListener(camera);
+  G.lodT = (G.lodT || 0) - dt; if (G.lodT <= 0) { G.lodT = 0.5; G.world.updateLOD(camera.position.x, camera.position.z, G.gfxT.lodFar, G.gfxT.shadowFar); updateLighting(); }
+  audio.setListener(camera); G.gfx.tick(rawDt);
   renderer.render(scene, camera);
 }
 // set a few fires for the menu backdrop + atmosphere at start (the enemy is already burning the outskirts)
@@ -319,7 +362,7 @@ function frame(now) {
 { const b = G.world.buildings.filter(b => !b.isKeep && b.z < -100 && Math.abs(b.x) > 60)[0]; if (b) ignite(G, b); }
 requestAnimationFrame(frame);
 
-addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); G.fx.setScale(innerHeight * Math.min(devicePixelRatio, 1.5), camera.fov); if (G.mapOpen) G.map.layout(); });
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); G.resized(); if (G.mapOpen) G.map.layout(); });
 
 // ---------- dynamic lighting: bright day at the start -> ashy, smoky dusk as the city burns
 const DAY = { top: 0x4f86c6, mid: 0xb9cfe0, bot: 0x8e9a9a, fog: 0x9aa7ad, dens: 0.0021, sun: 0xfff0d6, sunI: 3.0, hemiS: 0xdce8ff, hemiG: 0x6a6050, hemiI: 1.7, exp: 1.05, sunY: 140 };
@@ -344,7 +387,7 @@ function showMenuProg() {
   const pg = G.prog, nx = pg.next();
   $('menuProg').innerHTML = `LEVEL <b>${pg.level}</b>${pg.level < MAX_LEVEL ? ` · ${pg.xp - xpFor(pg.level)} / ${xpFor(pg.level + 1) - xpFor(pg.level)} XP` : ' · MAX'}<div class="bar"><i style="width:${pg.progress() * 100}%"></i></div>` +
     (nx ? `<span class="dim">Next unlock (LV ${nx.lvl}): ${nx.name} — ${nx.desc}</span>` : '') +
-    (pg.level > 1 ? `<div class="dim">Unlocked: ${UNLOCKS.filter(u => u && u.lvl <= pg.level).map(u => u.name).join(' · ')}</div>` : '');
+    (pg.level > 1 ? `<div class="dim">Unlocked: ${UNLOCKS.filter(u => u.lvl <= pg.level).map(u => u.name).join(' · ')}</div>` : '');
 }
 function showMenuCampaign() {
   const sv = opts.campaign ? Campaign.saved(opts.seed) : null, el = $('menuCampaign'); if (!el) return;
@@ -355,6 +398,11 @@ function showMenuCampaign() {
   } else el.innerHTML = opts.campaign ? '<div class="dim">Campaign: 4 districts → 3-stage keep assault · progress saves automatically</div>' : '';
 }
 showMenuProg(); showMenuCampaign();
+{ // graphics menu (Low / Medium / High / Auto). MSAA (anti-aliasing) is only created with the renderer, so High-from-Auto skips it until reload.
+  const sel = $('gfxSel'); sel.value = G.gfx.pref; $('gfxNow').textContent = TIERS[G.gfx.level].name + (G.gfx.auto ? ' (auto)' : '');
+  sel.onchange = () => { G.gfx.setPref(sel.value); $('gfxNow').textContent = TIERS[G.gfx.level].name + (G.gfx.auto ? ' (auto)' : ''); };
+  if (G.prog.migrated) $('menuProg').insertAdjacentHTML('beforeend', `<div class="dim">Progression rebalanced for v0.4 (50 levels): your ${G.prog.migrated.from} XP → ${G.prog.migrated.to} XP</div>`);
+}
 function start(resumed) {
   audio.init(); audio.resume?.(); $('menu').classList.add('hidden'); $('hud').classList.remove('hidden');
   if (resumed !== true && G.campaign?.enabled && !G.coop?.isClient) Campaign.clear();

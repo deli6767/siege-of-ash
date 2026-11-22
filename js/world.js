@@ -79,6 +79,7 @@ function cobbleTex() {
 }
 const tex = (c, rx = 1, ry = 1) => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
 
+const AWNING_COLS = [0x8a2a22, 0x2a5a3a, 0x2a3a6a, 0x8a6a22, 0x5a2a5a];
 const PALETTE = ['#c9b79c', '#b8a58a', '#a89a86', '#d3c4a6', '#9c8f7e', '#b49c80', '#c4a88f', '#a7a294'];
 const ROOF = ['#6b2f22', '#5a3326', '#4a3b33', '#7a3a26'];
 
@@ -205,6 +206,9 @@ export class World {
         } else put(BOX, px + f.nx * 0.18, y + 3.1, pz + f.nz * 0.18, roofCol, ry, 2.4, 0.15, 0.45); // window awning lip
       }
     }
+    // shop awning: merged into the detail mesh below (was its own draw call)
+    let signFaceAw = null;
+    if (signFace && this.signMats) { const { f, k, ry } = signFace, [px, pz] = f.pos(k); E.set(0.3, ry, 0, 'YXZ'); Q.setFromEuler(E); M.compose(V.set(px + f.nx * 0.8, 2.6, pz + f.nz * 0.8), Q, Sc.set(4, 0.12, 1.6)); parts.push({ geo: BOX.clone().applyMatrix4(M), color: new THREE.Color(AWNING_COLS[(R() * AWNING_COLS.length) | 0]) }); signFaceAw = true; E.order = 'XYZ'; }
     if (parts.length) {
       const extraM = new THREE.MeshLambertMaterial({ vertexColors: true, color: 0xffffff }); mats.push(extraM);
       const extra = new THREE.Mesh(mergeColored(THREE, parts), extraM); extra.castShadow = true; extra.receiveShadow = true; group.add(extra); group.userData.extra = extra;
@@ -213,8 +217,6 @@ export class World {
     if (signFace && this.signMats) {
       const { f, k, ry } = signFace, [px, pz] = f.pos(k), sm = this.signMats[(R() * this.signMats.length) | 0];
       const sign = new THREE.Mesh(this._signG || (this._signG = new THREE.PlaneGeometry(3.6, 0.9)), sm); sign.position.set(px + f.nx * 0.12, 3.05, pz + f.nz * 0.12); sign.rotation.y = ry; group.add(sign); group.userData.sign = sign;
-      const aw = new THREE.Mesh(this._awG || (this._awG = new THREE.BoxGeometry(4, 0.12, 1.6)), this.awningMats[(R() * this.awningMats.length) | 0]);
-      aw.position.set(px + f.nx * 0.8, 2.6, pz + f.nz * 0.8); aw.rotation.set(0, ry, 0); aw.rotateX(0.3); aw.castShadow = true; group.add(aw); mats.push(aw.material); group.userData.aw = aw;
     }
     this.scene.add(group);
     const maxHp = opts.hp || (40 + w * d * h * 0.02);
@@ -294,24 +296,44 @@ export class World {
         }
     }
   }
+  // perf: dedupe with a per-call stamp instead of allocating a Set; rays walk only the grid cells they cross (DDA)
   query(x0, z0, x1, z1) {
-    const out = new Set();
+    const out = [], st = ++this._stamp || (this._stamp = 1);
     for (let cx = Math.floor(Math.min(x0, x1) / this.GS); cx <= Math.floor(Math.max(x0, x1) / this.GS); cx++)
       for (let cz = Math.floor(Math.min(z0, z1) / this.GS); cz <= Math.floor(Math.max(z0, z1) / this.GS); cz++) {
-        const a = this.grid.get(this.cellKey(cx, cz)); if (a) for (const b of a) out.add(b);
+        const a = this.grid.get(this.cellKey(cx, cz)); if (a) for (const b of a) if (b._st !== st) { b._st = st; out.push(b); }
       }
     return out;
   }
-  // First solid hit along segment a->b. Returns {t, b} or null.
-  raycast(ax, ay, az, bx, by, bz, pad = 0) {
+  // visit every grid cell the segment a->b passes through (2D DDA), testing each building once. stopAtFirst = LOS mode.
+  _ray(ax, ay, az, bx, by, bz, pad, stopAtFirst) {
     const dx = bx - ax, dy = by - ay, dz = bz - az; let best = null;
-    for (const B of this.query(ax - pad, az - pad, bx + pad, bz + pad)) {
-      if (B.collapsed) continue;
-      for (const box of B.boxes) { const t = segBox(ax, ay, az, dx, dy, dz, box, pad); if (t >= 0 && (!best || t < best.t)) best = { t, b: B }; }
+    if (pad > 0) { // padded rays (nav checks) keep the simple rectangle query
+      for (const B of this.query(ax - pad, az - pad, bx + pad, bz + pad)) { if (B.collapsed) continue; for (const box of B.boxes) { const t = segBox(ax, ay, az, dx, dy, dz, box, pad); if (t >= 0 && (!best || t < best.t)) { best = { t, b: B }; if (stopAtFirst) return best; } } }
+      return best;
+    }
+    const GS = this.GS, st = ++this._stamp || (this._stamp = 1);
+    let cx = Math.floor(ax / GS), cz = Math.floor(az / GS); const ex = Math.floor(bx / GS), ez = Math.floor(bz / GS);
+    const sx = dx > 0 ? 1 : -1, sz = dz > 0 ? 1 : -1;
+    const tdx = dx !== 0 ? Math.abs(GS / dx) : Infinity, tdz = dz !== 0 ? Math.abs(GS / dz) : Infinity;
+    let tmx = dx !== 0 ? ((sx > 0 ? (cx + 1) * GS - ax : ax - cx * GS) / Math.abs(dx)) : Infinity;
+    let tmz = dz !== 0 ? ((sz > 0 ? (cz + 1) * GS - az : az - cz * GS) / Math.abs(dz)) : Infinity;
+    for (let guard = 0; guard < 400; guard++) {
+      const a = this.grid.get(this.cellKey(cx, cz));
+      if (a) for (const B of a) {
+        if (B._st === st) continue; B._st = st; if (B.collapsed) continue;
+        for (const box of B.boxes) { const t = segBox(ax, ay, az, dx, dy, dz, box, 0); if (t >= 0 && (!best || t < best.t)) { best = { t, b: B }; if (stopAtFirst) return best; } }
+      }
+      const cellEnd = Math.min(tmx, tmz);
+      if (best && best.t <= cellEnd) return best; // nothing further along can be nearer
+      if (cx === ex && cz === ez) break; if (cellEnd > 1) break;
+      if (tmx < tmz) { tmx += tdx; cx += sx; } else { tmz += tdz; cz += sz; }
     }
     return best;
   }
-  los(ax, ay, az, bx, by, bz) { return !this.raycast(ax, ay, az, bx, by, bz); }
+  // First solid hit along segment a->b. Returns {t, b} or null.
+  raycast(ax, ay, az, bx, by, bz, pad = 0) { return this._ray(ax, ay, az, bx, by, bz, pad, false); }
+  los(ax, ay, az, bx, by, bz) { return !this._ray(ax, ay, az, bx, by, bz, 0, true); }
   // Push a circle (x,z,r) out of solids. Returns [x,z].
   pushOut(x, z, r, y = 1) {
     for (const B of this.query(x - r, z - r, x + r, z + r)) {
@@ -355,7 +377,8 @@ export class World {
       const pole = new THREE.Mesh(poleG, new THREE.MeshLambertMaterial({ color: 0x777777 })); pole.position.y = 4.5; pole.castShadow = true; g.add(pole);
       const flagM = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide, emissive: 0x000000 });
       const flag = new THREE.Mesh(flagG, flagM); flag.position.y = 8; g.add(flag);
-      for (let s = 0; s < 6; s++) { const a = s / 6 * Math.PI * 2 + 0.4, m = new THREE.Mesh(sandG, sandM); m.position.set(Math.cos(a) * 6.5, 0.5, Math.sin(a) * 6.5); m.rotation.y = -a + Math.PI / 2; m.castShadow = m.receiveShadow = true; g.add(m); }
+      const sandParts = []; for (let s = 0; s < 6; s++) { const a = s / 6 * Math.PI * 2 + 0.4; sandParts.push({ geo: sandG.clone().rotateY(-a + Math.PI / 2).translate(Math.cos(a) * 6.5, 0.5, Math.sin(a) * 6.5), color: sandM.color }); }
+      const sb = new THREE.Mesh(mergeColored(THREE, sandParts), sandM); sb.castShadow = sb.receiveShadow = true; g.add(sb);
       this.scene.add(g);
       const cp = { id: i, ...d, r: 9, prog: d.owner === 'ally' ? 1 : -1, group: g, ring, disc, flag, flagM, ringM, discM, contested: false, allies: 0, enemies: 0, lostAt: -99 };
       this.cps.push(cp); this.colorCP(cp);
@@ -370,21 +393,24 @@ export class World {
     const beamM = new THREE.MeshBasicMaterial({ color: 0x55ff88, transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending, depthWrite: false });
     for (const [x, z] of RESTOCK_DEFS) {
       const g = new THREE.Group(); g.position.set(x, 0, z);
-      for (let i = 0; i < 3; i++) { const m = new THREE.Mesh(crateG, crateM); m.position.set((i - 1) * 1.5, 0.5, 0); m.castShadow = true; g.add(m); }
-      const top = new THREE.Mesh(crateG, crateM); top.position.set(0, 1.5, 0); top.rotation.y = 0.3; g.add(top);
+      const cp = [0, 1, 2].map(i => ({ geo: crateG.clone().translate((i - 1) * 1.5, 0.5, 0), color: crateM.color })); cp.push({ geo: crateG.clone().rotateY(0.3).translate(0, 1.5, 0), color: crateM.color });
+      const cm = new THREE.Mesh(mergeColored(THREE, cp), crateM); cm.castShadow = true; g.add(cm);
       const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.8, 30, 16, 1, true), beamM); beam.position.y = 15; g.add(beam);
       this.scene.add(g); this.restocks.push({ x, z, cd: 0, group: g, beam });
     }
   }
   buildBarrels() {
     const R = this.R, geo = new THREE.CylinderGeometry(0.5, 0.5, 1.3, 10), mat = new THREE.MeshLambertMaterial({ color: 0xb3261e, emissive: 0x220000 });
+    const im = this.barrelMesh = new THREE.InstancedMesh(geo, mat, 110); im.castShadow = true; im.count = 0; this.scene.add(im);
+    const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
     for (let n = 0; n < 110; n++) {
       const vertical = R() < 0.5, line = (vertical ? IMIN + (R() * (IMAX - IMIN + 1) | 0) : JMIN + (R() * (JMAX - JMIN + 1) | 0)) * CELL;
       const along = vertical ? TOWN.z0 + R() * (TOWN.z1 - TOWN.z0) : TOWN.x0 + R() * (TOWN.x1 - TOWN.x0);
       const side = (R() < 0.5 ? -1 : 1) * 3.9;
       const x = vertical ? line + side : along, z = vertical ? along : line + side;
       if (this.cpsNear(x, z, 12)) continue;
-      const m = new THREE.Mesh(geo, mat); m.position.set(x, 0.65, z); m.castShadow = true; this.scene.add(m);
+      const idx = im.count++, M = new THREE.Matrix4().makeTranslation(x, 0.65, z); im.setMatrixAt(idx, M);
+      const m = { _v: true, get visible() { return this._v; }, set visible(v) { if (v === this._v) return; this._v = v; im.setMatrixAt(idx, v ? M : ZERO); im.instanceMatrix.needsUpdate = true; } };
       this.barrels.push({ x, y: 0.65, z, hp: 25, alive: true, mesh: m });
     }
   }
@@ -392,15 +418,16 @@ export class World {
   cpsNear(x, z, r) { return this.cps.some(c => Math.hypot(c.x - x, c.z - z) < r); }
   buildScenery() {
     const R = this.R, trunk = new THREE.MeshLambertMaterial({ color: 0x3b2a1c }), leaf = new THREE.MeshLambertMaterial({ color: 0x2f3b22 });
-    const tg = new THREE.CylinderGeometry(0.3, 0.45, 3, 6), lg = new THREE.ConeGeometry(2.4, 6, 7);
+    const tg = new THREE.CylinderGeometry(0.3, 0.45, 3, 6), lg = new THREE.ConeGeometry(2.4, 6, 7), trees = [];
     for (let n = 0; n < 220; n++) {
       const x = (R() - 0.5) * 700, z = (R() - 0.5) * 800 - 30;
       if (x > TOWN.x0 - 14 && x < TOWN.x1 + 14 && z > TOWN.z0 - 80 && z < TOWN.z1 + 14) continue;
       if (Math.abs(x) < 14 && z > TOWN.z1) continue;
-      const g = new THREE.Group(); g.position.set(x, 0, z); const s = 0.8 + R() * 0.8; g.scale.setScalar(s);
-      const t = new THREE.Mesh(tg, trunk); t.position.y = 1.5; g.add(t); const l = new THREE.Mesh(lg, leaf); l.position.y = 5.5; l.castShadow = true; g.add(l);
-      this.scene.add(g);
+      const s = 0.8 + R() * 0.8; trees.push([x, z, s]);
     }
+    const tm = new THREE.InstancedMesh(tg, trunk, trees.length), lm = new THREE.InstancedMesh(lg, leaf, trees.length), M = new THREE.Matrix4(), Sv = new THREE.Vector3(), Pv = new THREE.Vector3(), Qi = new THREE.Quaternion();
+    trees.forEach(([x, z, s], i) => { Sv.set(s, s, s); tm.setMatrixAt(i, M.compose(Pv.set(x, 1.5 * s, z), Qi, Sv)); lm.setMatrixAt(i, M.compose(Pv.set(x, 5.5 * s, z), Qi, Sv)); });
+    lm.castShadow = true; this.scene.add(tm, lm); this.treeMeshes = [tm, lm];
     // allied camp tents
     const tentM = new THREE.MeshLambertMaterial({ color: 0x55603a });
     const cz0 = CP_DEFS[0].z; for (const [x, z] of [[-14, cz0 + 8], [14, cz0 + 10], [-20, cz0 - 6], [22, cz0 - 4]]) { const t = new THREE.Mesh(new THREE.ConeGeometry(4, 4, 4), tentM); t.position.set(x, 2, z); t.rotation.y = 0.78; t.castShadow = true; this.scene.add(t); }
@@ -464,12 +491,11 @@ export class World {
     for (const c of this.cars) { if (c.burnt) continue; const d = Math.hypot(c.x - x, c.z - z); if (d < r) { c.burnt = true; this.carMesh.setColorAt(c.i, new THREE.Color(0x221d1a)); this.carMesh.instanceColor.needsUpdate = true; hit.push(c); } }
     return hit;
   }
-  updateLOD(cx, cz, far = 150) {
-    const f2 = far * far;
+  updateLOD(cx, cz, far = 150, shadowFar = 90) {
+    const f2 = far * far, s2 = shadowFar * shadowFar;
     for (const b of this.buildings) {
       if (b.collapsed) continue; const ud = b.group.userData, d2 = (b.x - cx) ** 2 + (b.z - cz) ** 2;
-      if (ud.extra) ud.extra.visible = d2 < f2; if (ud.sign) ud.sign.visible = ud.aw.visible = d2 < f2 * 0.45;
-      if (ud.extra) ud.extra.castShadow = d2 < 90 * 90;
+      if (ud.extra) { ud.extra.visible = d2 < f2; ud.extra.castShadow = d2 < s2; } if (ud.sign) ud.sign.visible = d2 < f2 * 0.45;
     }
   }
   setLampsOn(k) { if (this.lampMesh) this.lampMesh.material.emissive.setRGB(0.5 * k, 0.4 * k, 0.2 * k); }

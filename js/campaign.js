@@ -58,7 +58,7 @@ export class Campaign {
       if (st !== this.stage) {
         const prev = this.stage; this.stage = st;
         if (st === 2 && prev < 2) this.say(`KEEP STAGE II — burn the ${this.bastionsLeft()} BASTIONS flanking the keep!`, 'big');
-        if (st === 3) { this.say('KEEP STAGE III — the bastions are down! BURN THE KEEP!', 'big'); G.prog.add(200, 'bastions'); }
+        if (st === 3) { this.say('KEEP STAGE III — the bastions are down! BURN THE KEEP!', 'big'); G.prog.add(120, 'bastions'); }
         if (st === 1 && prev > 1) this.say('The Keep Gate fell back to the enemy — retake it!', 'warn');
         this.save();
       }
@@ -73,7 +73,7 @@ export class Campaign {
   clearDistrict() {
     const G = this.G, d = DISTRICTS[this.district];
     this.secured[this.district] = true; this.district++; this.secureT = 0;
-    G.prog.add(250, 'district'); G.stats.districts = (G.stats.districts || 0) + 1;
+    G.prog.add(150, 'district'); G.stats.districts = (G.stats.districts || 0) + 1;
     this.say(this.district < 3 ? `${d.name} SECURED! Next district: ${DISTRICTS[this.district].name}` : `${d.name} SECURED! On to THE KEEP — take the Keep Gate (H)`, 'big');
     if (this.district === 3) this.stage = 1;
     this.save();

@@ -32,7 +32,7 @@ export class Combat {
     for (const u of G.units) {
       if (u.team === ignoreTeam || u.state === 'dead') continue;
       const lying = u.state === 'downed';
-      UNIT_BOX.x0 = u.x - 0.4; UNIT_BOX.x1 = u.x + 0.4; UNIT_BOX.z0 = u.z - 0.4; UNIT_BOX.z1 = u.z + 0.4; UNIT_BOX.y1 = lying ? 0.5 : 1.88;
+      UNIT_BOX.x0 = u.x - 0.4; UNIT_BOX.x1 = u.x + 0.4; UNIT_BOX.z0 = u.z - 0.4; UNIT_BOX.z1 = u.z + 0.4; UNIT_BOX.y0 = u.y || 0; UNIT_BOX.y1 = (u.y || 0) + (lying ? 0.5 : 1.88);
       const t = segBox(o.x, o.y, o.z, D[0], D[1], D[2], UNIT_BOX);
       if (t >= 0 && t < best.t) best = { type: 'unit', t, u };
     }
@@ -53,7 +53,7 @@ export class Combat {
     u.hp -= dmg; if (!quiet) u.hitT = 0.08;
     if (u.hp <= 0) {
       if (u.team === 'ally' && src !== 'crush' && Math.random() < 0.85) { u.state = 'downed'; u.downT = 30; u.hp = 0; u.burnT = 0; const dp = Math.hypot(u.x - G.camera.position.x, u.z - G.camera.position.z); if (dp < 45) { G.msg('Ally down — hold E to revive', 'small'); G.audio.play('allyDown', 0.6 * (1 - dp / 45)); } }
-      else { u.state = 'dead'; u.deadT = 0; }
+      else { u.state = 'dead'; u.deadT = 0; if (u.team === 'ally') G.stats.allyDeaths = (G.stats.allyDeaths || 0) + 1; }
       if (u.team === 'enemy' && u.state === 'dead' && G.world.addMedkit && Math.random() < (u.kind === 'rifle' ? 0.1 : 0.35)) G.world.addMedkit(u.x, u.z, true);
       if (u.team === 'enemy') { G.stats.enemiesKilled++; if (src === 'player' || src === 'jet' || src === 'fireP') { G.stats.kills++; G.onKill(u); } }
       else G.stats.alliesLost++;
@@ -69,13 +69,15 @@ export class Combat {
   unitShoot(u, t, td) {
     const G = this.G, fx = G.fx, isP = t.eye !== undefined, K = KINDS[u.kind || 'rifle'];
     const yaw = u.yaw, hero = G.heroes && G.heroes.set.has(u) && u.tip;
-    const mz = hero ? u.tip.clone() : new THREE.Vector3(u.x - Math.sin(yaw) * 0.9 + Math.cos(yaw) * 0.18, 1.3, u.z - Math.cos(yaw) * 0.9 - Math.sin(yaw) * 0.18);
-    let chance = (isP ? Math.max(0.1, 0.4 - td / 160) * (t.moving ? 0.7 : 1) : Math.max(0.16, 0.5 - td / 120)) * K.acc;
+    const mz = hero ? u.tip.clone() : new THREE.Vector3(u.x - Math.sin(yaw) * 0.9 + Math.cos(yaw) * 0.18, (u.y || 0) + 1.3, u.z - Math.cos(yaw) * 0.9 - Math.sin(yaw) * 0.18);
+    // accuracy falls off with range (engagement ranges roughly doubled in v0.4, so long shots stay fair); snipers fall off much slower
+    const fall = K.fall || 45; let chance = (isP ? Math.max(0.03, 0.42 * Math.exp(-td / fall)) * (t.moving ? 0.7 : 1) * (t.ads ? 1.08 : 1) : Math.max(0.05, 0.55 * Math.exp(-td / (fall * 1.1)))) * K.acc;
+    if (t.inCover) chance *= 0.4; // tucked behind a wall between peeks
     const hit = Math.random() < chance;
-    const ty = isP ? t.eye - 0.3 : (t.state === 'downed' ? 0.3 : 1.2);
+    const ty = isP ? t.y + t.eye - 0.3 : (t.y || 0) + (t.state === 'downed' ? 0.3 : 1.2);
     const end = new THREE.Vector3(t.x + (hit ? 0 : rand(-2, 2)), ty + (hit ? 0 : rand(-1, 1.5)), t.z + (hit ? 0 : rand(-2, 2)));
     // extend misses and clip to walls
-    const dir = end.clone().sub(mz).normalize(), r = this.hitscan(mz, dir, td + (hit ? 0.5 : 12), u.team);
+    const dir = end.clone().sub(mz).normalize(), r = this.hitscan(mz, dir, mz.distanceTo(end) + (hit ? 0.5 : 12), u.team);
     const col = u.team === 'ally' ? [0.6, 0.85, 1] : [1, 0.55, 0.3];
     fx.tracer(mz, r.point, col, 0.06); fx.muzzle(mz, dir);
     if (G.coop?.isHost) G.coop.emitFx({ k: 'ushot', ax: +mz.x.toFixed(1), ay: +mz.y.toFixed(1), az: +mz.z.toFixed(1), bx: +r.point.x.toFixed(1), by: +r.point.y.toFixed(1), bz: +r.point.z.toFixed(1), a: u.team === 'ally' ? 1 : 0 });
@@ -97,7 +99,7 @@ export class Combat {
     G.coop?.emitFx({ k: 'explode', x: +p.x.toFixed(2), y: +p.y.toFixed(2), z: +p.z.toFixed(2), sc: o.scale || 1, r: R });
     G.stats.explosions++;
     for (const u of G.units) {
-      if (u.state === 'dead') continue; const d = Math.hypot(u.x - p.x, u.z - p.z, (1 - p.y) * 0.5); if (d > R) continue;
+      if (u.state === 'dead') continue; const d = Math.hypot(u.x - p.x, u.z - p.z, ((u.y || 0) + 1 - p.y) * 0.5); if (d > R) continue;
       const f = 1 - d / R; this.damageUnit(u, (o.dmg || 120) * (0.35 + 0.65 * f) * (u.team === 'ally' && src !== 'enemy' ? 0.35 : 1), src);
       if (o.heat && f > 0.3 && u.state === 'alive') { u.burnT = 2.5; u.burnSrc = src === 'enemy' ? 'fire' : 'fireP'; }
     }
@@ -117,12 +119,12 @@ export class Combat {
   // --- projectiles
   launch(kind, pos, vel, src = 'player') {
     const G = this.G; let mesh;
-    if (kind === 'nade' || kind === 'enade') mesh = new THREE.Mesh(this.nadeGeo, this.nadeMat);
+    if (kind === 'nade' || kind === 'enade' || kind === 'anade') mesh = new THREE.Mesh(this.nadeGeo, this.nadeMat);
     else if (kind === 'shell') mesh = new THREE.Mesh(this.shellGeo || (this.shellGeo = new THREE.CapsuleGeometry(0.16, 0.7, 3, 6).rotateX(Math.PI / 2)), this.shellMat || (this.shellMat = new THREE.MeshBasicMaterial({ color: 0xffb060 })));
     else if (kind === 'bomb') mesh = new THREE.Mesh(this.bombGeo, this.bombMat);
-    else mesh = this.misProto.clone();
+    else { mesh = this.misProto.clone(); if (kind === 'rocket') mesh.scale.setScalar(0.62); }
     mesh.position.copy(pos); G.scene.add(mesh);
-    this.proj.push({ kind, pos: pos.clone(), vel: vel.clone(), mesh, life: kind === 'missile' ? 4 : kind === 'shell' ? 3 : 10, src, trail: 0 });
+    this.proj.push({ kind, pos: pos.clone(), vel: vel.clone(), mesh, life: kind === 'missile' || kind === 'rocket' ? 4 : kind === 'shell' ? 3 : 10, src, trail: 0 });
   }
   // ENEMY ARTILLERY BARRAGE: red target circles appear around the target, a siren + incoming whistle play for ~3.2 s,
   // then big shells land and set buildings on fire. All in game time so it is deterministic for tests.
@@ -184,6 +186,11 @@ export class Combat {
       }
     }
   }
+  // allied soldier lobs a frag at a cluster (src 'ally': no XP for the player, never hits allies in flight)
+  allyGrenade(u, t) {
+    const from = new THREE.Vector3(u.x, (u.y || 0) + 1.6, u.z), dx = t.x - u.x + rand(-1.5, 1.5), dz = t.z - u.z + rand(-1.5, 1.5), d = Math.hypot(dx, dz), T = d / 16;
+    this.launch('anade', from, new THREE.Vector3(dx / T, (8 * T * T - 1.6) / T, dz / T), 'ally');
+  }
   enemyGrenade(u, t) {
     const from = new THREE.Vector3(u.x, 1.6, u.z), dx = t.x - u.x + rand(-3, 3), dz = t.z - u.z + rand(-3, 3), d = Math.hypot(dx, dz), T = d / 16;
     this.launch('enade', from, new THREE.Vector3(dx / T, (8 * T * T - 1.6) / T, dz / T), 'enemy');
@@ -192,21 +199,23 @@ export class Combat {
     const G = this.G, W = G.world; this.updateMortars(dt);
     for (let i = this.proj.length - 1; i >= 0; i--) {
       const p = this.proj[i]; p.life -= dt;
-      const g = p.kind === 'missile' ? 0 : p.kind === 'bomb' ? 26 : p.kind === 'shell' ? 3 : 16;
+      const g = p.kind === 'missile' || p.kind === 'rocket' ? 0.6 * (p.kind === 'rocket') : p.kind === 'bomb' ? 26 : p.kind === 'shell' ? 3 : 16;
       p.vel.y -= g * dt;
       const a = p.pos.clone(), b = p.pos.clone().addScaledVector(p.vel, dt);
       let hit = null;
       const bh = W.raycast(a.x, a.y, a.z, b.x, b.y, b.z); if (bh) hit = a.clone().lerp(b, bh.t);
       if (!hit && b.y <= 0.15) hit = b.setY(0.15).clone();
-      if (!hit) for (const u of G.units) { if (u.state !== 'alive' || (p.src === 'enemy' ? u.team === 'enemy' : u.team === 'ally')) continue; if (Math.hypot(u.x - b.x, u.z - b.z) < 0.7 && b.y < 1.9) { hit = b.clone(); break; } }
+      if (!hit) for (const u of G.units) { if (u.state !== 'alive' || (p.src === 'enemy' ? u.team === 'enemy' : u.team === 'ally')) continue; if (Math.hypot(u.x - b.x, u.z - b.z) < 0.7 && b.y < (u.y || 0) + 1.9 && b.y > (u.y || 0) - 0.2) { hit = b.clone(); break; } }
       if (!hit && p.src !== 'enemy' && G.tanks && G.tanks.at(b.x, b.y, b.z, 0.3)) hit = b.clone();
-      if (!hit && p.src !== 'enemy' && p.kind === 'missile') for (const br of W.barrels) if (br.alive && Math.hypot(br.x - b.x, br.z - b.z) < 0.8 && b.y < 1.4) { hit = b.clone(); break; }
+      if (!hit && p.src !== 'enemy' && (p.kind === 'missile' || p.kind === 'rocket')) for (const br of W.barrels) if (br.alive && Math.hypot(br.x - b.x, br.z - b.z) < 0.8 && b.y < 1.4) { hit = b.clone(); break; }
       if (!hit && p.src === 'enemy') for (const P of G.allPlayers()) if (G.onFoot(P) && Math.hypot(P.x - b.x, P.z - b.z) < 0.8 && b.y < P.eye) { hit = b.clone(); break; }
       if (hit || p.life <= 0) {
         const at = hit || b;
         if (p.kind === 'bomb') this.explode(at, { radius: 14, dmg: 260, bdmg: 110, heat: 80, scale: 2.4, src: 'jet' });
         else if (p.kind === 'missile') this.explode(at, { radius: 9, dmg: 200, bdmg: 70, heat: 55, scale: 1.7, src: 'jet' });
+        else if (p.kind === 'rocket') this.explode(at, { radius: 6.5, dmg: 150, bdmg: 38, heat: 34, scale: 1.25, src: 'jet' });
         else if (p.kind === 'nade') { const k = G.mods?.glBlast || 1; this.explode(at, { radius: 7 * k, dmg: 150, bdmg: 34, heat: 36, scale: 1.1 * k, src: 'player' }); }
+        else if (p.kind === 'anade') this.explode(at, { radius: 6.5, dmg: 140, bdmg: 20, heat: 12, scale: 1, src: 'ally' });
         else if (p.kind === 'shell') this.explode(at, { radius: 8, dmg: 150, bdmg: 85, heat: 45, scale: 1.8, src: 'enemy' });
         else this.explode(at, { radius: 6, dmg: 90, bdmg: 12, heat: 10, scale: 0.9, src: 'enemy' });
         G.scene.remove(p.mesh); this.proj.splice(i, 1); continue;
@@ -214,7 +223,7 @@ export class Combat {
       p.pos.copy(b); p.mesh.position.copy(b);
       if (p.kind !== 'nade' && p.kind !== 'enade') p.mesh.lookAt(b.clone().add(p.vel));
       p.trail += dt;
-      if (p.kind === 'missile') {
+      if (p.kind === 'missile' || p.kind === 'rocket') {
         // thick bright smoke ribbon + hot exhaust; interpolate along the step so the trail has no gaps
         const steps = 3; for (let k = 0; k < steps; k++) { const q = a.clone().lerp(b, k / steps);
           G.fx.smk.spawn(q.x, q.y, q.z, rand(-0.3, 0.3), rand(0, 0.4), rand(-0.3, 0.3), 2.2, 1.0, 3.2, [0.95, 0.93, 0.9, 0.55], [0.7, 0.7, 0.7, 0]);

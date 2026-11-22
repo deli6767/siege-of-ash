@@ -84,8 +84,8 @@ export class Tanks {
     return own[0] ? { x: own[0].x, z: own[0].z } : { x: 0, z: CP_DEFS[0].z };
   }
   findTarget(t) {
-    const G = this.G, W = G.world, p = this.nearestPlayer(t, 75); let best = null, bd = 80;
-    if (p) { best = p; bd = Math.hypot(p.x - t.x, p.z - t.z) * 0.6; }
+    const G = this.G, W = G.world, p = this.nearestPlayer(t, 160); let best = null, bd = 140; // long-range gunnery (v0.4)
+    if (p && (Math.hypot(p.x - t.x, p.z - t.z) < 60 || W.los(t.x, 2.4, t.z, p.x, p.y + 1.4, p.z))) { best = p; bd = Math.hypot(p.x - t.x, p.z - t.z) * 0.6; }
     for (const u of G.units) {
       if (u.team !== 'ally' || u.state !== 'alive') continue; const d = Math.hypot(u.x - t.x, u.z - t.z); if (d >= bd || d < 6) continue;
       if (W.los(t.x, 2.4, t.z, u.x, 1.2, u.z)) { best = u; bd = d; }
@@ -146,10 +146,11 @@ export class Tanks {
       // visuals
       t.recoil = Math.max(0, t.recoil - dt * 3);
       t.mesh.position.set(t.x, moving ? Math.sin(G.t * 14) * 0.02 : 0, t.z); t.mesh.rotation.y = t.yaw;
+      const tFar = Math.hypot(t.x - cam.x, t.z - cam.z) > (G.gfxT?.tankCull || 400); t.mesh.visible = !tFar; // distance cull (LOD)
       ud.turret.rotation.y = t.tyaw;
       if (ud.glb) {
         ud.barrel.rotation.x = -(t.elev || 0); ud.barrel.position.z = ud.barrelZ0 - 0.25 * Math.min(1, t.recoil * 1.6); // NEGATIVE x raises the gun; recoil nudges it back
-        if (ud.drive) ud.drive.timeScale = moving ? 3.4 / 2.32 : 0; ud.mixer.update(dt);
+        if (ud.drive) ud.drive.timeScale = moving ? 3.4 / 2.32 : 0; if (!tFar) ud.mixer.update(dt);
         for (const m of ud.mats) if (m.name !== 'tank_lens' && m.emissive) m.emissive.setHex(t.hitT > 0 ? 0x553322 : 0x000000);
       } else {
         ud.barrel.position.z = -1.7 + t.recoil * 0.6;
@@ -198,7 +199,7 @@ export class Tanks {
     const tur = ud.turret; tur.position.y += 0.8; tur.position.x += rand(-0.4, 0.4); tur.rotation.z = rand(-0.5, 0.5); tur.rotation.x = rand(-0.3, 0.3); tur.rotation.y += rand(-0.8, 0.8);
     if (ud.drive) ud.drive.stop(); G.audio.tankEngineAt(t.id, 0, null);
     if (visualOnly) G.msg('ENEMY TANK DESTROYED!', 'good');
-    else if (src === 'player' || src === 'jet' || src === 'fireP') { G.prog?.add(150, 'tank'); G.msg('ENEMY TANK DESTROYED! +150 XP', 'good'); } else G.msg('Enemy tank destroyed', 'small');
+    else if (src === 'player' || src === 'jet' || src === 'fireP') { G.prog?.add(60, 'tank'); G.msg('ENEMY TANK DESTROYED! +60 XP', 'good'); } else G.msg('Enemy tank destroyed', 'small');
   }
   // ---- co-op sync: host packs compact tank state; clients create/interpolate/destroy local copies
   pack() {

@@ -1,4 +1,4 @@
-# Siege of Ash (v0.3 — v2 features + online co-op)
+# Siege of Ash (v0.4 — performance pass, gunship, ADS, smarter allies)
 
 Browser FPS for Delon. Storm a walled city with your own army, take the enemy checkpoints, burn the city down, and destroy the KEEP. three.js r170 (vendored), no build step, no server code.
 
@@ -17,11 +17,24 @@ URL flags: `?quality=low` (fewer particles and smaller shadows, good for weak la
 | Move / look | WASD + mouse (pointer lock), Shift sprint, Space jump | left stick / drag right side |
 | Weapons | 1 rifle · 2 flamethrower · 3 grenade launcher · Q or wheel to cycle · R reload | WPN, R |
 | Fire | LMB | FIRE |
-| Airstrike | 4 or T (60 s cooldown, 42 s at LV 5) | ✈ |
+| Aim down sights | hold RMB (on foot) | AIM (toggle) |
+| Airstrike | 4 or T (60 s cooldown, 42 s at LV 12) | ✈ |
+| Gunship | 5 or G (30 s run, 90 s cooldown; Space climb, C descend) | 🚁, ▼ |
+| Graphics | menu: Auto / Low / Medium / High | same |
 | Map / command | M; then 1 = all squads, 2/3/4 = Alpha/Bravo/Charlie, click = move/attack there, right-click = back to auto | MAP |
 | Revive | hold E next to a downed ally (1.6 s) | hold E |
 
 **Airstrike = you are the jet.** For about 22 s you fly over the city in a chase camera (V switches to cockpit view). Steer with the mouse or WASD, and hold Shift to boost. LMB drops bombs (a red ring on the ground shows where they will land) and RMB fires missiles at the crosshair. Bombs and missiles make huge explosions that kill troops, wreck buildings, and set them on fire. Your soldier is hidden and can't be hurt during the run. Press 4 to return early. When the run ends you're back on the ground.
+
+## What's new in v0.4
+- **Performance pass.** Draw calls are down about 54% and triangles about 41% at High (headless average over 6 views, before and after: 1034 → 473 calls, 217k → 127k tris). Barrels, trees, scorch marks and bullet holes are instanced. Sandbags, crates, awnings and rubble are merged meshes. There are fewer shadow casters, with a 1024 shadow map at High, and particles and lights are capped. LOS and raycasts use a grid DDA. Far soldiers and tanks are culled and their animation is throttled. Pixel ratio is capped at 1.5, and the HUD DOM refreshes at 15 Hz.
+- **Graphics menu: Auto, Low, Medium or High.** Auto drops a tier when FPS stays under 40 for a few seconds.
+- **Gunship (5 / G).** You fly an attack helicopter for 30 s, with a 90 s cooldown. It hovers and strafes, and Space and C change altitude. LMB is a minigun and RMB fires a salvo of 4 rockets. It works in co-op and on touch. Greg's hook: set `HELI_ASSETS.model` in `js/heli.js` to a GLB with `rotor_main` and `rotor_tail` nodes, and add the `heliLoop`, `minigun` and `rocketLaunch` sound keys. Until those exist it uses a primitive model and synth sounds.
+- **Aim down sights.** Hold RMB for a 1.8× rifle zoom with a scope reticle. While aiming, look and movement are slower and spread and recoil are tighter. The grenade launcher shows its predicted arc and landing marker, and the flamethrower cone tightens.
+- **Progression rebalance.** There are 50 levels on a steep curve, kills give less XP, and burning gives diminishing XP. Old saves are migrated.
+- **Close air support can't take the keep or the bastions.** The jet and gunship do zero damage until earlier stages are done. After that they do 10% damage and can't push the keep below 35% (bastions 25%). The kill has to come from the ground.
+- **Enemies see and shoot about twice as far,** but their accuracy falls off with distance. Rooftop snipers and long-range tanks are added.
+- **Smarter allies.** Allies take cover against walls and peek out to shoot. Squads bound, with half moving while half covers. A squad pinned for over 10 s flanks with its odd half. Allies focus fire on threats near you, or near you when you're downed. They sprint to revive you (now within 45 m) and revive downed soldiers. They dodge barrage circles, tank paths and burning buildings, and frag clusters of 3 or more enemies. Their range now matches the enemy's. All of it runs on staggered ~0.5 s ticks, which add about 0.015 ms per frame. A/B sim over 3 × 8 min (`tests/allyai.cjs`): allied deaths 189 → 121, enemy kills 97 → 127, captures 6.3 → 8.0.
 
 ## The district campaign (new in v0.3)
 The city falls in **four districts**, played in order. A full run is meant to take roughly 45–90 minutes, and progress **saves automatically** so you can stop and pick it up later.
@@ -109,6 +122,8 @@ python3 -m http.server 8812 &   # from this folder
 node tests/smoke.cjs            # headless Chrome (SwiftShader), writes shots/*.png
 node tests/coop.cjs             # 3 tabs over ?transport=local + a PeerJS sanity check, writes shots/coop_*.png
 node tests/campaign.cjs         # district gating, 90 s hold, save + CONTINUE, keep stages I-III, Last Stand, victory clears save
+node tests/allyai.cjs 8 3      # ally-AI A/B sim (tactics off vs on): capture times, deaths, kills, AI cost
+node tests/perf.cjs             # frame-cost profile: draw calls, triangles, render/sim ms (QUALITY=low|med|high)
 node tests/pace.cjs             # campaign pacing estimate with a stand-in player (prints sim minutes per milestone)
 URL=https://deli6767.github.io/siege-of-ash/ node tests/live.cjs   # published build: solo + campaign + a real PeerJS join
 ```

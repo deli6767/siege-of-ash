@@ -1,6 +1,6 @@
 // Building damage, fire, spread (neighbors + flying embers) and collapse.
 import * as THREE from 'three';
-import { rand, boxDistXZ } from './util.js';
+import { rand, boxDistXZ, mergeColored } from './util.js';
 
 const CHAR = new THREE.Color(0.07, 0.06, 0.05);
 const FIRE_EMIS = new THREE.Color(1.0, 0.38, 0.06);
@@ -9,6 +9,13 @@ export const IGNITE = 30;
 
 export function damageBuilding(G, b, dmg, heat = 0, src = 'player') {
   if (b.collapsed || b.static || G.coop?.isClient) return; // co-op: the host owns building damage
+  // close air support (jet + gunship = src 'jet') can't crack the keep or its bastions: zero damage until the stages before
+  // them are done, then heavily reduced, never sets them on fire and can't take them below a floor. The kill has to come from the ground.
+  if (src === 'jet' && (b.isKeep || b.isBastion)) {
+    if (b.isKeep ? G.keepShield : (G.campaign?.bastionShielded() ?? true)) return;
+    const floor = b.maxHp * (b.isKeep ? 0.35 : 0.25); dmg = Math.min(dmg * 0.1, Math.max(0, b.hp - floor));
+    if (dmg > 0) b.hp -= dmg; G.stats.casKeepBlocked = (G.stats.casKeepBlocked || 0) + 1; return;
+  }
   if (b.isKeep && G.keepShield) { dmg *= 0.25; heat *= 0.4; }
   if (b.isBastion && G.campaign?.bastionShielded()) { dmg *= 0.25; heat *= 0.4; }
   b.hp -= dmg; b.heat += heat; b.lastHitBy = src;
@@ -27,9 +34,7 @@ export function collapse(G, b, quiet = false) {
   const { fx, audio, camera } = G;
   if (quiet) { // restoring a saved campaign: straight to rubble, no FX, no damage, no XP
     b.collapseT = 2.4; b.ember = 0; b.burning = false; b.fire = 0; b.group.visible = false;
-    const rub = new THREE.Group(), m = G.world.rubbleMat, n = Math.min(14, 4 + (b.w * b.d / 40) | 0);
-    for (let i = 0; i < n; i++) { const s = rand(1.5, 4), r = new THREE.Mesh(new THREE.BoxGeometry(s * rand(1, 2), s * rand(0.4, 0.9), s), m); r.position.set(b.x + rand(-b.w / 2.3, b.w / 2.3), s * 0.25, b.z + rand(-b.d / 2.3, b.d / 2.3)); r.rotation.set(rand(-0.4, 0.4), rand(0, 3), rand(-0.4, 0.4)); rub.add(r); }
-    G.scene.add(rub); b.rubble = rub; return;
+    const rub = rubbleMesh(G, b); G.scene.add(rub); b.rubble = rub; return;
   }
   const dist = camera.position.distanceTo(new THREE.Vector3(b.x, b.h / 2, b.z));
   audio.collapse(dist); fx.addShake(Math.max(0, 1.2 * (1 - dist / 90)));
@@ -37,21 +42,28 @@ export function collapse(G, b, quiet = false) {
   fx.debris(b.x, b.h * 0.6, b.z, 26, 9, 1.2);
   fx.explosion(new THREE.Vector3(b.x, 1, b.z), 0.8, { noScorch: true });
   // rubble pile
-  const rub = new THREE.Group(), m = G.world.rubbleMat;
-  const n = Math.min(14, 4 + (b.w * b.d / 40) | 0);
-  for (let i = 0; i < n; i++) {
-    const s = rand(1.5, 4), r = new THREE.Mesh(new THREE.BoxGeometry(s * rand(1, 2), s * rand(0.4, 0.9), s), m);
-    r.position.set(b.x + rand(-b.w / 2.3, b.w / 2.3), s * 0.25, b.z + rand(-b.d / 2.3, b.d / 2.3)); r.rotation.set(rand(-0.4, 0.4), rand(0, 3), rand(-0.4, 0.4)); r.castShadow = r.receiveShadow = true; rub.add(r);
-  }
+  const rub = rubbleMesh(G, b);
   rub.visible = false; G.scene.add(rub); b.rubble = rub; fx.clearHolesNear(b.boxes[0]);
   if (G.coop?.isClient) return; // visuals only on co-op clients; damage, XP and win checks happen on the host
   // crush soldiers nearby
   for (const u of G.units) if (u.state !== 'dead' && boxDistXZ(u.x, u.z, b.boxes[0]) < 2) G.combat.damageUnit(u, 300, 'crush');
   for (const p of G.allPlayers()) if (G.onFoot(p) && boxDistXZ(p.x, p.z, b.boxes[0]) < 1.5) G.combat.damagePlayer(40, b.x, b.z, p);
-  if (b.lastHitBy === 'player' || b.lastHitBy === 'jet') { G.stats.burnedByYou++; G.prog?.add(b.isKeep ? 500 : 15, b.isKeep ? 'KEEP' : 'building'); }
+  if (b.lastHitBy === 'player' || b.lastHitBy === 'jet') { G.stats.burnedByYou++; G.prog?.add(b.isKeep ? 300 : (G.prog.burnXp?.() ?? 8), b.isKeep ? 'KEEP' : 'building'); }
   if (b.isBastion) G.msg('A BASTION HAS FALLEN!', 'big');
   if (b.isKeep) G.msg('THE KEEP HAS FALLEN!', 'big'); else if (dist < 70 && !b.isBastion) G.msg('Building collapsed', 'small');
   if (b.isKeep) G.onKeepDestroyed();
+}
+
+// rubble pile: up to 14 chunks merged into ONE mesh (was one draw call per chunk)
+const _rm = new THREE.Matrix4(), _rq = new THREE.Quaternion(), _re = new THREE.Euler(), _rp = new THREE.Vector3(), _rs = new THREE.Vector3(1, 1, 1);
+function rubbleMesh(G, b) {
+  const n = Math.min(14, 4 + (b.w * b.d / 40) | 0), parts = [], m = G.world.rubbleMat;
+  for (let i = 0; i < n; i++) {
+    const s = rand(1.5, 4), g = new THREE.BoxGeometry(s * rand(1, 2), s * rand(0.4, 0.9), s);
+    _rq.setFromEuler(_re.set(rand(-0.4, 0.4), rand(0, 3), rand(-0.4, 0.4))); _rm.compose(_rp.set(b.x + rand(-b.w / 2.3, b.w / 2.3), s * 0.25, b.z + rand(-b.d / 2.3, b.d / 2.3)), _rq, _rs);
+    parts.push({ geo: g.applyMatrix4(_rm), color: m.color });
+  }
+  const r = new THREE.Mesh(mergeColored(THREE, parts), m); r.castShadow = r.receiveShadow = true; return r;
 }
 
 export function updateBuildings(G, dt, visualOnly = false) {
@@ -116,12 +128,14 @@ export function updateBuildings(G, dt, visualOnly = false) {
 // Assign a few point lights to the brightest nearby fires (fixed count => no shader recompiles).
 export class FireLights {
   constructor(scene, n = 5) { this.L = []; for (let i = 0; i < n; i++) { const l = new THREE.PointLight(0xff6a1e, 0, 55, 1.2); l.position.set(0, -50, 0); scene.add(l); this.L.push(l); } this.t = 0; this.pick = []; }
+  // graphics tier: number of live fire lights (hidden lights drop out of every shader -> cheaper fragments)
+  setCount(n) { this.n = n; this.L.forEach((l, i) => { l.visible = i < n; }); this.t = 0; }
   update(G, dt) {
     this.t -= dt; const cam = G.camera.position;
     if (this.t <= 0) {
       this.t = 0.5;
       this.pick = G.world.buildings.filter(b => (b.burning && !b.collapsed) || (b.collapsed && b.ember > 4))
-        .map(b => [b, Math.hypot(b.x - cam.x, b.z - cam.z) - b.fire * 30]).sort((a, b) => a[1] - b[1]).slice(0, this.L.length).map(a => a[0]);
+        .map(b => [b, Math.hypot(b.x - cam.x, b.z - cam.z) - b.fire * 30]).sort((a, b) => a[1] - b[1]).slice(0, this.n ?? this.L.length).map(a => a[0]);
     }
     this.L.forEach((l, i) => {
       const b = this.pick[i];

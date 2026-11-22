@@ -20,7 +20,7 @@ export async function loadModels(G, man, base = 'assets/') {
 
 export class HeroSoldiers {
   constructor(G, gltfs, perTeam) {
-    this.G = G; this.set = new Set(); this.slots = []; this.pickT = 0; this._v = new THREE.Vector3(); this._f = new THREE.Vector3();
+    this.G = G; this.set = new Set(); this.slots = []; this.pickT = 0; this.limit = G.gfxT?.heroes; this.maxDist = G.gfxT?.heroDist; this._v = new THREE.Vector3(); this._f = new THREE.Vector3();
     for (const team of ['ally', 'enemy']) for (let i = 0; i < perTeam; i++) this.slots.push(this.makeSlot(team, gltfs[team]));
   }
   makeSlot(team, gltf) {
@@ -60,11 +60,12 @@ export class HeroSoldiers {
     if ((this.pickT -= dt) <= 0) {
       this.pickT = 0.25; cam.getWorldDirection(this._f);
       for (const team of ['ally', 'enemy']) {
-        const slots = this.slots.filter(s => s.team === team);
+        const slots = this.slots.filter(s => s.team === team).slice(0, this.limit || 99); // graphics tier caps the skinned models
+        for (const s of this.slots) if (s.team === team && !slots.includes(s) && s.unit) { this.set.delete(s.unit); s.unit = null; s.obj.visible = false; }
         const cand = [];
         for (const u of G.units) {
           if (u.team !== team || (u.state === 'dead' && u.deadT > 5)) continue;
-          const dx = u.x - cp.x, dz = u.z - cp.z, d = Math.hypot(dx, dz); if (d > 75) continue;
+          const dx = u.x - cp.x, dz = u.z - cp.z, d = Math.hypot(dx, dz); if (d > (this.maxDist || 75)) continue;
           const front = (dx * this._f.x + dz * this._f.z) / (d || 1);
           if (front < -0.2 && d > 12) continue;
           cand.push([u, d - (this.set.has(u) ? 6 : 0)]);
@@ -93,7 +94,9 @@ export class HeroSoldiers {
       // hit flash / burning tint
       const flash = u.hitT > 0 ? 0.6 : 0, burn = u.burnT > 0;
       for (const n in s.mats) { const m = s.mats[n]; if (n === 'lens') continue; if (m.emissive) m.emissive.setRGB(flash + (burn ? 0.35 : 0), flash + (burn ? 0.1 : 0), flash); }
-      s.mixer.update(dt);
+      // far models animate at half rate (accumulated dt, so clips stay in sync)
+      s.acc = (s.acc || 0) + dt; const far = Math.hypot(u.x - cp.x, u.z - cp.z) > 35;
+      if (!far || (s.tick = !s.tick)) { s.mixer.update(s.acc); s.acc = 0; }
       // rifle tip (used by combat for tracers + muzzle flash)
       if (s.hand) { u.tip = u.tip || new THREE.Vector3(); s.obj.updateMatrixWorld(true); u.tip.copy(TIP).applyMatrix4(s.hand.matrixWorld); }
     }

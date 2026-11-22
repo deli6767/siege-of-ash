@@ -20,6 +20,7 @@ export class HUD {
   hurt(d) { this.hurtA = Math.min(1, this.hurtA + d / 25); }
   hitmark(head) { const h = $('hitmark'); h.className = head ? 'show head' : 'show'; clearTimeout(this.hmT); this.hmT = setTimeout(() => h.className = '', 120); }
   weaponChanged() { const p = this.G.player; document.querySelectorAll('#wsel div').forEach((d, i) => d.classList.toggle('on', i === p.weapon)); }
+  setHeli(on) { $('heliHud').classList.toggle('hidden', !on); $('heliCross').classList.toggle('hidden', !on); document.body.classList.toggle('heli', on); }
   setJet(on) { $('jetHud').classList.toggle('hidden', !on); document.body.classList.toggle('jet', on); }
   update(dt) {
     const G = this.G, p = G.player, w = WEAPONS[p.weapon], a = p.ammo[p.weapon];
@@ -31,6 +32,17 @@ export class HUD {
     const sc = p.strikeCd;
     $('strike').innerHTML = G.mode === 'jet' ? 'AIRSTRIKE ACTIVE' : sc > 0 ? `✈ AIRSTRIKE <b>${Math.ceil(sc)}s</b>` : '✈ AIRSTRIKE READY <kbd>4</kbd>/<kbd>T</kbd>';
     $('strike').classList.toggle('ready', sc <= 0 && G.mode !== 'jet');
+    // gunship cooldown icon
+    const hc = p.heliCd || 0, hcMax = G.heliCooldown || 90, hReady = hc <= 0 && G.mode !== 'heli';
+    const ht = G.mode === 'heli' ? 'GUNSHIP ACTIVE' : hc > 0 ? `GUNSHIP <b>${Math.ceil(hc)}s</b>` : 'GUNSHIP READY <kbd>5</kbd>/<kbd>G</kbd>';
+    if (ht !== this._ht) { $('heliCdTxt').innerHTML = ht; this._ht = ht; }
+    $('heliCdBox').classList.toggle('ready', hReady); $('heliCdRing').style.width = (G.mode === 'heli' ? 100 : Math.max(0, 1 - hc / hcMax) * 100) + '%';
+    if (G.mode === 'heli') { const s = G.heli.s; $('heliTime').style.width = Math.max(0, s.time / (G.heliTime || 30) * 100) + '%'; $('heliInfo').textContent = `${Math.ceil(Math.max(0, s.time))}s · ALT ${Math.round(s.y)}m · ${Math.round(Math.hypot(s.vx || 0, s.vz || 0) * 3.6)} km/h · rounds ${s.rounds} · rockets ${s.rockets}${s.rocketCd > 0 ? ` (reload ${s.rocketCd.toFixed(1)}s)` : ' READY'}`; }
+    // aim-down-sights scope / reticle
+    const ads = G.mode === 'play' && (p.adsK || 0) > 0.55, cls = ['rifle', 'flame', 'gl'][p.weapon];
+    if (ads !== this._ads || cls !== this._adsCls) { this._ads = ads; this._adsCls = cls; $('adsScope').classList.toggle('hidden', !ads); $('adsScope').className = (ads ? '' : 'hidden ') + cls; document.body.classList.toggle('ads', ads); $('adsLabel').textContent = ads ? (cls === 'rifle' ? `${G.mods?.adsZoom || 1.8}× · steady` : cls === 'gl' ? 'arc + impact marker' : 'tight cone') : ''; }
+    // the rest of the HUD (DOM-heavy) refreshes at ~15 Hz instead of every frame
+    this.slowT = (this.slowT || 0) - dt; if (this.slowT > 0) return; this.slowT = 0.066; dt = 0.066;
     // XP / level
     const pg = G.prog; if (pg) { $('lvl').textContent = 'LV ' + pg.level; $('xpfill').style.width = (pg.progress() * 100) + '%'; const nx = pg.next(); $('xpnext').textContent = pg.level >= MAX_LEVEL ? 'MAX' : nx ? 'next: ' + nx.name : ''; }
     // enemy heavy weapons: tanks + artillery

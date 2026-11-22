@@ -162,6 +162,25 @@ export const audio = {
     if (!L) { const s = ctx.createBufferSource(); s.buffer = a[0]; s.loop = true; const g = ctx.createGain(); g.gain.value = 0; s.connect(g); g.connect(master); s.start(); L = loops['s_' + name] = { s, g }; }
     L.g.gain.setTargetAtTime(this.muted ? 0 : level, ctx.currentTime, 0.08); return true;
   },
+  // ---- gunship (synth now; Greg's samples plug in by name: heliLoop, minigun, rocketLaunch)
+  heliRotor(level, pos = null) {
+    if (!ctx) return; if (this.samples.heliLoop?.length) { this.sampleLoop('heliLoop', level * 0.8); return; }
+    let H = loops.heli;
+    if (!H) { // filtered noise chopped by a ~13 Hz LFO = blade "whop" + low turbine whine
+      const s = noiseSrc(), fl = ctx.createBiquadFilter(); fl.type = 'lowpass'; fl.frequency.value = 420;
+      const chop = ctx.createGain(); chop.gain.value = 0.5; const lfo = ctx.createOscillator(); lfo.frequency.value = 13; const lg = ctx.createGain(); lg.gain.value = 0.5; lfo.connect(lg); lg.connect(chop.gain);
+      const g = ctx.createGain(); g.gain.value = 0; s.connect(fl); fl.connect(chop); chop.connect(g);
+      const w = ctx.createOscillator(); w.type = 'triangle'; w.frequency.value = 210; const wg = ctx.createGain(); wg.gain.value = 0.05; w.connect(wg); wg.connect(g);
+      g.connect(master); s.start(); lfo.start(); w.start(); H = loops.heli = { s, g, lfo };
+    }
+    H.g.gain.setTargetAtTime(this.muted ? 0 : level * 0.75, ctx.currentTime, 0.12);
+  },
+  minigun() {
+    if (!ctx) return; const now = performance.now(); if (now - (this._mgT || 0) < 45) return; this._mgT = now;
+    if (this.play('minigun', 0.5, 0.95 + Math.random() * 0.1)) return;
+    this.noise({ dur: 0.06, type: 'bandpass', f: 1800, q: 0.8, vol: 0.32 }); this.tone({ type: 'square', f: 120, f2: 70, dur: 0.05, vol: 0.08 });
+  },
+  rocket() { if (this.play('rocketLaunch', 0.7, 1.1)) return; this.noise({ dur: 0.45, type: 'bandpass', f: 900, f2: 2600, q: 1.2, vol: 0.4 }); this.tone({ type: 'sawtooth', f: 220, f2: 90, dur: 0.3, vol: 0.06 }); },
   // continuous loops: flame, jet. level 0..1
   loop(name, level) {
     if (!ctx) return;

@@ -4,7 +4,7 @@ const URL = process.env.URL || 'https://deli6767.github.io/siege-of-ash/';
 const OUT = __dirname + '/../shots/';
 let fail = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
 (async () => {
-  const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-gpu-watchdog', '--autoplay-policy=no-user-gesture-required'] });
+  const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-gpu-watchdog', '--autoplay-policy=no-user-gesture-required', '--disable-features=WebRtcHideLocalIpsWithMdns'] }); // headless: plain host ICE candidates (mDNS names don't resolve in the sandbox)
   const ctx = await b.newContext({ viewport: { width: 1280, height: 720 } }); const errs = [];
   const watch = (p, tag) => { p.on('pageerror', e => errs.push(`[${tag}] PAGEERROR ${e.message}`)); p.on('console', m => { if (m.type() === 'error') errs.push(`[${tag}] console ${m.text()}`); });
     p.on('requestfailed', r => { if (!/peerjs\.com/.test(r.url())) errs.push(`[${tag}] REQFAIL ${r.url()}`); }); p.on('response', r => { if (r.status() >= 400) errs.push(`[${tag}] HTTP ${r.status()} ${r.url()}`); }); };
@@ -31,7 +31,8 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); i
   const g = await ctx.newPage(); watch(g, 'guest');
   let joined = false;
   if (made) { await g.goto(link); joined = await until(g, () => Object.keys(G.players).length === 2, null, 45000) && await until(p, () => Object.keys(G.players).length === 2, null, 20000); }
-  ok(joined, 'guest joined the host over PeerJS (2 players in both lobbies)');
+  const dbg = made ? await Promise.all([p, g].map(x => x.evaluate(() => ({ st: document.getElementById('coopStatus')?.textContent, n: Object.keys(G.players).length, role: G.coop.role })).catch(e => e.message))) : [];
+  ok(joined, 'guest joined the host over PeerJS (2 players in both lobbies) ' + JSON.stringify(dbg));
   if (joined) {
     await p.click('#coopStart');
     const started = await until(g, () => G.mode === 'play' && G.coop.started && G.coop.remoteSoldierUnits().length === 1, null, 30000);

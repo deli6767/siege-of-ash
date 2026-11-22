@@ -32,6 +32,19 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); i
   ok(r.hp < 100 || r.st !== 'alive', `rifle hits enemy (hp ${Math.round(r.hp)}, ${r.st})`);
   await page.keyboard.press('r'); await until(() => G.player.ammo[0].mag === 30, null, 15000); ok(await ev(() => G.player.ammo[0].mag === 30), 'R reloads rifle');
 
+  // ---- AIM DOWN SIGHTS: hold RMB -> FOV zoom, scope reticle, slower look/move; grenade launcher shows its arc + landing marker
+  await ev(() => { window._tgt.hp = 100; window._tgt.state = 'alive'; __soa.aimAt(window._tgt.x, 1.35, window._tgt.z); });
+  const fov0 = await ev(() => G.camera.fov);
+  await page.mouse.down({ button: 'right' }); await gwait(0.5);
+  const ad = await ev(() => ({ fov: G.camera.fov, k: G.player.adsK, ads: G.player.ads, scope: !document.getElementById('adsScope').classList.contains('hidden'), vm: G.viewModel ? G.viewModel.position.x : null }));
+  await page.mouse.down(); await wait(400); await page.screenshot({ path: OUT + '03b_ads_rifle.png' }); await wait(300); await page.mouse.up();
+  ok(ad.ads && ad.k > 0.8 && ad.fov < fov0 / 1.5 && ad.scope, `RMB aims down sights (FOV ${fov0.toFixed(0)} -> ${ad.fov.toFixed(1)}, blend ${ad.k.toFixed(2)}, scope reticle shown)`);
+  await page.keyboard.press('3'); await gwait(0.5);
+  const arc = await ev(() => G.arcInfo); await page.screenshot({ path: OUT + '03c_ads_grenade_arc.png' });
+  ok(arc && arc.pts > 3, `grenade launcher ADS draws the predicted arc + landing marker (${arc ? arc.pts + ' pts, lands at ' + arc.x.toFixed(0) + ',' + arc.z.toFixed(0) : 'none'})`);
+  await page.mouse.up({ button: 'right' }); await page.keyboard.press('1'); await gwait(0.4);
+  ok(await ev(() => !G.player.ads && G.player.adsK < 0.3 && !G.arcInfo), 'releasing RMB leaves the sights');
+
   // ---- FLAMETHROWER on a building
   const bInfo = await ev(() => {
     const W = G.world; const b = W.buildings.filter(b => !b.isKeep && !b.burning && b.z > 60 && b.z < 120 && Math.abs(b.x) < 70 && b.neighbors.some(([n, w]) => w > 0.8) && (Math.ceil(b.boxes[0].z1 / 32) * 32 - b.boxes[0].z1) < 7.5).sort((a, c) => a.z - c.z)[0];
@@ -174,6 +187,24 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); i
   await page.keyboard.press('4'); await wait(200);
   ok(await ev(() => G.mode === 'play'), 'airstrike is on cooldown after use');
 
+  // ---- GUNSHIP: key 5 -> fly the attack helicopter (LMB minigun, RMB rocket salvo), 30 s run, 90 s cooldown
+  await ev(() => { G.player.heliCd = 0; const c = G.world.cps[3]; __soa.teleport(c.x, c.z + 40); G.player.yaw = 0; for (let i = 0; i < 6; i++) { const u = __soa.makeUnit('enemy', c.x + i * 2 - 5, c.z + 5); G.units.push(u); } });
+  await wait(200); ok(await ev(() => document.getElementById('heliCdBox').classList.contains('ready')), 'HUD gunship icon shows READY');
+  const hk0 = await ev(() => ({ ex: G.stats.explosions, k: G.stats.enemiesKilled }));
+  await page.keyboard.press('5'); await gwait(1.5);
+  const h0 = await ev(() => ({ mode: G.mode, hidden: G.player.hidden, hud: !document.getElementById('heliHud').classList.contains('hidden'), y: G.heli.s.y }));
+  ok(h0.mode === 'heli' && h0.hidden && h0.hud, `key 5 calls the gunship and you fly it (mode ${h0.mode}, alt ${h0.y.toFixed(0)}m, HUD shown)`);
+  await ev(() => { G.heli.s.pitch = -0.3; });
+  await page.mouse.down(); await gwait(1.2); await page.screenshot({ path: OUT + '14b_gunship_minigun.png' }); await page.mouse.up();
+  await page.mouse.down({ button: 'right' }); await gwait(0.2); await page.mouse.up({ button: 'right' }); await gwait(1.2); await page.screenshot({ path: OUT + '14c_gunship_rockets.png' });
+  const h1 = await ev(() => ({ r: G.heli.s.rounds, k: G.heli.s.rockets, ex: G.stats.explosions, kills: G.stats.enemiesKilled, rotor: !!G.audio.heliActive || !!G.audio.heliRotorOn }));
+  ok(h1.r > 15 && h1.k >= 4, `gunship minigun fires (${h1.r} rounds) and RMB fires a salvo of 4 rockets (${h1.k})`);
+  ok(h1.ex > hk0.ex, `gunship rockets explode (${h1.ex - hk0.ex} explosions, ${h1.kills - hk0.k} enemies killed)`);
+  await ev(() => __soa.step(32)); await wait(300);
+  const h2 = await ev(() => ({ mode: G.mode, hidden: G.player.hidden, cd: G.player.heliCd }));
+  ok(h2.mode === 'play' && !h2.hidden && h2.cd > 50, `gunship run ends after 30 s and you return to the soldier (cooldown ${h2.cd.toFixed(0)}s)`);
+  await page.keyboard.press('5'); await wait(200); ok(await ev(() => G.mode === 'play'), 'gunship is on cooldown after use');
+
   // ---- SOLDIER MODELS (Greg's skinned GLBs on the nearest units)
   await ev(() => { G.army.spawnT.enemy = 999; const c = G.world.cps[0]; __soa.teleport(c.x, c.z - 20); G.player.yaw = 0; G.player.pitch = -0.05;
     for (let i = 0; i < 4; i++) { const a = __soa.makeUnit('ally', c.x - 4 + i * 2.5, c.z - 27, 'assault', -1, 0); a.objT = 99; G.units.push(a); }
@@ -235,16 +266,29 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); i
   // ---- PROGRESSION
   const pg0 = await ev(() => ({ xp: G.prog.xp, lvl: G.prog.level }));
   ok(pg0.xp > 0, `XP earned from kills / captures / burning (${pg0.xp} XP, level ${pg0.lvl})`);
-  await ev(() => G.prog.add(__soa.xpFor(9) - G.prog.xp + 1, 'test'));
+  await ev(() => G.prog.add(__soa.xpFor(30) - G.prog.xp + 1, 'test'));
   const pg1 = await ev(() => ({ lvl: G.prog.level, mag: __soa.WEAPONS[0].mag, cd: G.strikeCooldown, mh: G.player.maxHp, txt: document.getElementById('lvl').textContent }));
-  ok(pg1.lvl >= 9 && pg1.mag === 40 && pg1.cd === 42 && pg1.mh === 125, `levelling up unlocks upgrades (LV ${pg1.lvl}: rifle mag ${pg1.mag}, airstrike cd ${pg1.cd}s, max hp ${pg1.mh})`);
+  ok(pg1.lvl >= 30 && pg1.mag === 40 && pg1.cd === 42 && pg1.mh === 125, `levelling up unlocks upgrades (LV ${pg1.lvl}: rifle mag ${pg1.mag}, airstrike cd ${pg1.cd}s, max hp ${pg1.mh})`);
 
   // ---- LIGHTING: bright day -> ashy dusk as the city burns
+  // start from a clean day (how burnt the city is by now depends on what earlier sections set on fire)
+  await ev(() => { G.lightOverride = 0; G.updateLighting(true); }); await gwait(0.3);
   const lk0 = await ev(() => G.light.k);
   await page.screenshot({ path: OUT + '22a_lighting_now.png' });
   await ev(() => { G.lightOverride = 1; G.updateLighting(true); }); await gwait(0.5); await page.screenshot({ path: OUT + '22b_lighting_ashy_dusk.png' });
   const lk1 = await ev(() => ({ k: G.light.k, fog: G.scene.fog.density }));
   ok(lk0 < 0.5 && lk1.k > 0.8, `lighting shifts from day (k ${lk0.toFixed(2)}) to ashy dusk (k ${lk1.k.toFixed(2)}, fog ${lk1.fog.toFixed(4)})`);
+
+  // ---- CAS can't kill the keep / bastions: zero damage while shielded, then 10% damage with a floor; the kill must come from the ground
+  const cas = await ev(() => { const k = G.world.keep, hp0 = k.hp; G.keepShield = true; for (let i = 0; i < 20; i++) __soa.damageBuilding(k, 5000, 200, 'jet');
+    const shielded = k.hp; G.keepShield = false; for (let i = 0; i < 200; i++) __soa.damageBuilding(k, 5000, 200, 'jet');
+    const open = k.hp, r = { hp0, shielded, open, max: k.maxHp, collapsed: k.collapsed, burning: k.burning };
+    const bs = G.world.buildings.find(b => b.isBastion); if (bs) { const en = G.campaign.enabled, st = G.campaign.stage; G.campaign.enabled = true; G.campaign.stage = 0; const b0 = bs.hp; for (let i = 0; i < 20; i++) __soa.damageBuilding(bs, 5000, 200, 'jet'); r.bastion = [b0, bs.hp]; G.campaign.stage = 2; for (let i = 0; i < 200; i++) __soa.damageBuilding(bs, 5000, 200, 'jet'); r.bastionOpen = bs.hp / bs.maxHp; r.bastionCollapsed = bs.collapsed; G.campaign.enabled = en; G.campaign.stage = st; }
+    k.hp = hp0; return r; });
+  ok(cas.shielded === cas.hp0, `CAS does zero damage to the keep while its stages are not done (${cas.hp0} -> ${cas.shielded})`);
+  ok(!cas.collapsed && !cas.burning && cas.open >= cas.max * 0.35 - 1, `once vulnerable, CAS only wears the keep down to a 35% floor and never ignites it (${Math.round(cas.open / cas.max * 100)}% left)`);
+  if (cas.bastion) ok(cas.bastion[0] === cas.bastion[1] && !cas.bastionCollapsed && cas.bastionOpen >= 0.249, `bastions: no CAS damage while shielded, floor at 25% after (${Math.round(cas.bastionOpen * 100)}%)`);
+  else console.log('(no bastions in this map mode)');
 
   // ---- WIN: take the gate, destroy the keep
   await ev(() => { const c = G.world.cps[__soa.GATE_ID]; c.owner = 'ally'; c.prog = 1; G.world.colorCP(c); G.keepShield = false; __soa.teleport(0, __soa.KEEP_POS.z + 50); __soa.aimAt(0, 10, __soa.KEEP_POS.z); for (const b of G.world.buildings.filter(b => !b.isKeep && b.z < __soa.KEEP_POS.z + 110).slice(0, 8)) { b.heat = 50; b.burning = true; b.fire = 1; } });

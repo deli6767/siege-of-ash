@@ -86,7 +86,7 @@ body.jet #cross{display:none}
 #stick{position:absolute;left:40px;bottom:40px;width:120px;height:120px;border-radius:50%;border:2px solid #fff5;background:#0003}
 #stick.on{border-color:#fffa}
 #knob{position:absolute;left:35px;top:35px;width:50px;height:50px;border-radius:50%;background:#fff6}
-.tbtns{position:absolute;right:10px;bottom:10px;display:grid;grid-template-columns:repeat(5,50px);gap:7px;pointer-events:auto}
+.tbtns{position:absolute;right:10px;bottom:10px;display:grid;grid-template-columns:repeat(6,50px);gap:7px;pointer-events:auto}
 .tbtn{width:50px;height:50px;border-radius:50%;border:2px solid #fff6;background:#0006;color:#fff;font-weight:800;font-size:13px}
 .tbtn.big{grid-column:span 2;width:107px;border-radius:30px;background:#a8300a99}
 body.touch #br{bottom:126px;right:12px}body.touch #wsel{display:none}body.touch #ammo b{font-size:24px}body.touch #strike{font-size:11px}body.touch #bl{bottom:auto;top:12px;left:12px}body.touch #bl #hpbar{width:150px}
@@ -147,3 +147,29 @@ body.jet #xpbar{display:none}
 #menuCampaign { margin: 8px 0; }
 #menuCampaign button { background: #2e5f9e; }
 #menuCampaign .dim { font-size: 12px; opacity: .75; margin-top: 4px; }
+
+/* v0.4: gunship HUD, cooldown icon, ADS scope, graphics menu */
+#heliCdBox{position:relative;margin-top:4px;font-size:13px;padding:4px 8px;background:#0008;border-radius:6px;display:inline-flex;gap:6px;align-items:center}
+#heliCdBox.ready{background:#0a4a2acc;color:#a8ffcf;border:1px solid #55ffaa;animation:pulse2 1s infinite alternate}
+#heliCdBox #heliIco{font-size:16px;filter:grayscale(1);opacity:.6}#heliCdBox.ready #heliIco{filter:none;opacity:1}
+#heliCdRing{position:absolute;left:0;bottom:0;height:3px;background:#55ffaa;border-radius:2px;width:0}
+#heliHud{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);width:min(560px,92vw);text-align:center}
+#heliHud .jt{font-weight:900;font-size:18px;color:#8affc4;letter-spacing:2px}#heliHud .bar>div{background:#55ffaa}#heliHud .jh{font-size:12px;margin-top:6px;opacity:.85}
+#heliCross{position:fixed;left:50%;top:50%;width:0;height:0}
+#heliCross i{position:absolute;background:#8affc4;box-shadow:0 0 3px #000}
+#heliCross i:nth-child(1){left:-22px;top:-1px;width:14px;height:2px}#heliCross i:nth-child(2){left:8px;top:-1px;width:14px;height:2px}
+#heliCross i:nth-child(3){left:-1px;top:-22px;width:2px;height:14px}#heliCross i:nth-child(4){left:-1px;top:8px;width:2px;height:14px}
+#heliCross b{position:absolute;left:-30px;top:-30px;width:56px;height:56px;border:2px solid #8affc488;border-radius:50%}
+body.heli #cross,body.heli #br,body.heli #bl,body.heli #xpbar{display:none}
+#adsScope{position:fixed;inset:0;pointer-events:none}
+#adsScope .ring{position:absolute;left:50%;top:50%;width:min(46vh,420px);height:min(46vh,420px);transform:translate(-50%,-50%);border-radius:50%;box-shadow:0 0 0 200vmax #000a;border:2px solid #111}
+#adsScope .dot{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:#ff3030;box-shadow:0 0 6px #f00}
+#adsScope .tick{position:absolute;background:#111d}
+#adsScope .tick.l{left:calc(50% - min(23vh,210px));top:50%;width:min(18vh,170px);height:2px}#adsScope .tick.r{right:calc(50% - min(23vh,210px));top:50%;width:min(18vh,170px);height:2px}
+#adsScope .tick.b{left:50%;top:calc(50% + 14px);width:2px;height:min(20vh,190px)}
+#adsScope.gl .ring{box-shadow:none;border:2px dashed #ffd38a99}#adsScope.gl .tick{display:none}#adsScope.gl .dot{background:#ffd38a}
+#adsScope.flame .ring{box-shadow:none;border:2px solid #ff8a3a66;width:min(30vh,260px);height:min(30vh,260px)}#adsScope.flame .tick{display:none}
+#adsLabel{position:absolute;left:50%;top:calc(50% + min(24vh,220px));transform:translateX(-50%);font-size:12px;color:#ffd38a;text-shadow:0 1px 2px #000}
+body.ads #cross{display:none}
+#gfxRow{margin:6px 0;font-size:13px;color:#ffd38a}#gfxRow select{background:#1a0f0a;color:#ffd38a;border:1px solid #ffae55;border-radius:5px;padding:3px 6px;font-weight:700}
+.tbtn.on{background:#2a6a3acc;border-color:#8affc4}

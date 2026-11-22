@@ -25,7 +25,8 @@
 
 import * as THREE from 'three';
 import { clamp, lerp } from './util.js';
-import { makePlayer, WEAPONS, aimDir } from './player.js';
+import { makePlayer, WEAPONS, aimDir, adsApproach } from './player.js';
+import { HELI_COOLDOWN, newHeliState, stepHeliState, heliFireGun, heliFireRocket, buildHeliMesh, poseHeliMesh } from './heli.js';
 import { ignite, collapse, updateBuildings } from './fire.js';
 import { makeUnit } from './units.js';
 import { STRIKE_COOLDOWN, STRIKE_TIME, buildJetMesh, stepJetState, jetReticlePos, jetCameraPose } from './jet.js';
@@ -292,6 +293,8 @@ export class Coop {
     // Host state
     this.peerInputs = new Map();     // peerId -> latest input struct + accumulated dlx/dly
     this.remoteJets = new Map();     // playerId -> JetState
+    this.remoteHelis = new Map();    // playerId -> gunship state (host)
+    this.remoteHeliMeshes = new Map(); // playerId -> { mesh, s } visuals of other players' gunships
     this.fxQueue = [];               // transient FX/audio events for next snapshot
     this.snapAcc = 0;
     this.bSyncState = new Map();     // building.id -> packed sync signature
@@ -475,7 +478,8 @@ export class Coop {
     this.stopBgTick();
     if (this.transport) { this.transport.close(); this.transport = null; }
     this.peerInputs.clear();
-    this.remoteJets.clear();
+    this.remoteJets.clear(); this.remoteHelis.clear();
+    for (const rh of this.remoteHeliMeshes.values()) this.G.scene.remove(rh.mesh); this.remoteHeliMeshes.clear();
     this.fxQueue.length = 0;
     this.bSyncState.clear();
     for (const rj of this.remoteJetMeshes.values()) this.G.scene.remove(rj.mesh);
@@ -556,7 +560,8 @@ export class Coop {
     const name = p.name;
     delete G.players[pid];
     this.peerInputs.delete(pid);
-    this.remoteJets.delete(pid);
+    this.remoteJets.delete(pid); this.remoteHelis.delete(pid);
+    const rh = this.remoteHeliMeshes.get(pid); if (rh) { G.scene.remove(rh.mesh); this.remoteHeliMeshes.delete(pid); }
     const rj = this.remoteJetMeshes.get(pid);
     if (rj) { G.scene.remove(rj.mesh); this.remoteJetMeshes.delete(pid); }
     this.broadcastRoster();
@@ -592,7 +597,7 @@ export class Coop {
       st.dlx += (+msg.dlx || 0);
       st.dly += (+msg.dly || 0);
       st.sprint = !!msg.sp;
-      st.jump = !!msg.jp;
+      st.jump = !!msg.jp; st.down = !!msg.dn;
       st.fire = !!msg.fi;
       st.alt = !!msg.al;
       st.use = !!msg.us;
@@ -611,6 +616,7 @@ export class Coop {
       this.handleHostStrikeToggle(p);
       return;
     }
+    if (msg.t === 'heli') { this.handleHostHeliToggle(p); return; }
     if (msg.t === 'order') {
       const sel = typeof msg.sel === 'number' ? msg.sel : -1;
       const list = sel < 0 ? [0, 1, 2] : [sel];
@@ -671,6 +677,35 @@ export class Coop {
     this.remoteJets.set(p.id, j);
     this.transport?.sendTo(p.id, { t: 'fx', ev: { k: 'msg', text: 'AIRSTRIKE — you are the jet! LMB bombs · RMB missiles', kind: 'big' } });
     G.msg(`${p.name} is piloting an airstrike!`, 'small');
+  }
+
+  // ---- gunship (5 / G): same pattern as the jet; the host flies every remote player's gunship from their inputs
+  handleHostHeliToggle(p) {
+    const G = this.G; if (G.over || !this.started) return;
+    if (p.mode === 'heli') { this.endRemoteHeli(p); return; }
+    if (p.mode !== 'play' || !p.alive || p.downed || (p.heliCd || 0) > 0) return;
+    const h = newHeliState(p, G); p.hidden = true; p.mode = 'heli'; p.heli = h; this.remoteHelis.set(p.id, h); G.stats.gunships = (G.stats.gunships || 0) + 1;
+    this.transport?.sendTo(p.id, { t: 'fx', ev: { k: 'msg', text: 'GUNSHIP — you are the pilot! LMB minigun · RMB rockets · Space/C altitude', kind: 'big' } });
+    G.msg(`${p.name} is flying a gunship!`, 'small');
+  }
+  endRemoteHeli(p) {
+    p.mode = 'play'; p.hidden = false; p.heliCd = this.G.heliCooldown || HELI_COOLDOWN; p.heli = null; this.remoteHelis.delete(p.id);
+    this.transport?.sendTo(p.id, { t: 'fx', ev: { k: 'msg', text: 'Back on the ground', kind: 'small' } });
+  }
+  collectHeliList() {
+    const list = [];
+    for (const p of Object.values(this.G.players)) { if (p.id === this.myId) continue; const h = this.isHost ? this.remoteHelis.get(p.id) : (p.mode === 'heli' ? p.heli : null); if (h) list.push([p.id, h]); }
+    return list;
+  }
+  syncRemoteHeliVisuals(dt, list) {
+    const seen = new Set(), a = Math.min(1, dt * 14);
+    for (const [id, h] of list) {
+      seen.add(id); let rh = this.remoteHeliMeshes.get(id);
+      if (!rh) { const mesh = buildHeliMesh(); this.G.scene.add(mesh); rh = { mesh, s: { ...h, rotor: 0 } }; this.remoteHeliMeshes.set(id, rh); }
+      const s = rh.s; s.x = lerp(s.x, h.x, a); s.y = lerp(s.y, h.y, a); s.z = lerp(s.z, h.z, a); s.yaw = lerpAngle(s.yaw, h.yaw, a); s.aim = lerp(s.aim || 0, h.aim || 0, a); s.tilt = h.tilt || 0; s.bank = h.bank || 0; s.rotor += dt * 30;
+      rh.mesh.visible = true; poseHeliMesh(rh.mesh, s);
+    }
+    for (const [id, rh] of this.remoteHeliMeshes.entries()) if (!seen.has(id)) { this.G.scene.remove(rh.mesh); this.remoteHeliMeshes.delete(id); }
   }
 
   endRemoteJet(p, j) {
@@ -767,12 +802,21 @@ export class Coop {
     for (const p of Object.values(G.players)) {
       if (p.id === this.myId) {
         p.mode = G.mode;
-        p.jet = G.mode === 'jet' ? G.jet.s : null;
+        p.jet = G.mode === 'jet' ? G.jet.s : null; p.heli = G.mode === 'heli' ? G.heli.s : null;
         continue;
       }
       const st = this.peerInputs.get(p.id);
       if (!st) continue;
 
+      if (p.mode !== 'heli' && p.heliCd > 0) p.heliCd = Math.max(0, p.heliCd - dt);
+      const hh = this.remoteHelis.get(p.id);
+      if (hh) {
+        const res = stepHeliState(G, hh, dt, { lookX: st.dlx, lookY: st.dly, moveX: st.moveX, moveY: st.moveY, sprint: st.sprint, jump: st.jump, down: st.down, fire: st.fire, alt: st.alt });
+        st.dlx = 0; st.dly = 0;
+        for (let i = 0; i < res.gun; i++) heliFireGun(G, hh, false);
+        for (let i = 0; i < res.rockets; i++) heliFireRocket(G, hh, false);
+        if (hh.time <= 0) this.endRemoteHeli(p);
+      }
       if (p.mode === 'play') {
         if (p.strikeCd > 0) p.strikeCd = Math.max(0, p.strikeCd - dt);
         G.pc.updatePlayer(p, dt, st, false);
@@ -818,8 +862,8 @@ export class Coop {
       }
     }
 
-    // 2. Render any other players' active jets on the host screen
-    this.syncRemoteJetVisuals(dt, this.collectJetList());
+    // 2. Render any other players' active jets + gunships on the host screen
+    this.syncRemoteJetVisuals(dt, this.collectJetList()); this.syncRemoteHeliVisuals(dt, this.collectHeliList());
 
     // 3. Broadcast snapshots at 15 Hz
     this.snapAcc += dt;
@@ -886,6 +930,7 @@ export class Coop {
 
   packPlayer(p) {
     const j = p.id === this.myId ? (this.G.mode === 'jet' ? this.G.jet.s : null) : (this.remoteJets.get(p.id) || null);
+    const h = p.id === this.myId ? (this.G.mode === 'heli' ? this.G.heli.s : null) : (this.remoteHelis.get(p.id) || null);
     return {
       id: p.id, slot: p.slot, name: p.name,
       x: +p.x.toFixed(2), y: +p.y.toFixed(2), z: +p.z.toFixed(2),
@@ -900,7 +945,8 @@ export class Coop {
       hidden: !!p.hidden, weapon: p.weapon,
       ammo: p.ammo.map(a => [Math.round(a.mag), Math.round(a.res)]),
       reloadT: +p.reloadT.toFixed(2), moving: !!p.moving, flameOn: !!p.flameOn,
-      strikeCd: +p.strikeCd.toFixed(1), mode: p.mode || (p.hidden ? 'jet' : 'play'),
+      strikeCd: +p.strikeCd.toFixed(1), heliCd: +(p.heliCd || 0).toFixed(1), mode: p.mode || (p.hidden ? 'jet' : 'play'), ads: !!p.ads,
+      heli: h ? { x: +h.x.toFixed(2), y: +h.y.toFixed(2), z: +h.z.toFixed(2), yaw: +h.yaw.toFixed(3), aim: +h.aim.toFixed(3), tilt: +(h.tilt || 0).toFixed(3), bank: +(h.bank || 0).toFixed(3), time: +h.time.toFixed(2), rounds: h.rounds || 0, rockets: h.rockets || 0 } : null,
       jet: j ? {
         x: +j.x.toFixed(2), y: +j.y.toFixed(2), z: +j.z.toFixed(2),
         yaw: +j.yaw.toFixed(3), pitch: +j.pitch.toFixed(3), roll: +j.roll.toFixed(3),
@@ -975,7 +1021,7 @@ export class Coop {
         u.id, u.team === 'ally' ? 0 : 1, u.kind === 'elite' ? 1 : u.kind === 'heavy' ? 2 : 0,
         u.state === 'alive' ? 0 : u.state === 'downed' ? 1 : 2,
         +u.x.toFixed(2), +u.z.toFixed(2), +u.yaw.toFixed(2), Math.round(u.hp),
-        u.burnT > 0 ? 1 : 0, u.moving ? 1 : 0, u.hitT > 0 ? 1 : 0, u.squad || 0, +(u.deadT || 0).toFixed(1),
+        u.burnT > 0 ? 1 : 0, u.moving ? 1 : 0, u.hitT > 0 ? 1 : 0, u.squad || 0, +(u.deadT || 0).toFixed(1), +(u.y || 0).toFixed(1),
       ]),
     };
   }
@@ -997,7 +1043,7 @@ export class Coop {
       restocks: G.world.restocks.map(r => +r.cd.toFixed(1)),
       v2: this.packV2(),
       projs: G.combat.proj.map(pr => [
-        pr.kind === 'bomb' ? 1 : pr.kind === 'missile' ? 2 : pr.kind === 'enade' ? 3 : pr.kind === 'shell' ? 4 : 0,
+        pr.kind === 'bomb' ? 1 : pr.kind === 'missile' || pr.kind === 'rocket' ? 2 : pr.kind === 'enade' ? 3 : pr.kind === 'shell' ? 4 : 0,
         +pr.pos.x.toFixed(2), +pr.pos.y.toFixed(2), +pr.pos.z.toFixed(2),
         +pr.vel.x.toFixed(1), +pr.vel.y.toFixed(1), +pr.vel.z.toFixed(1),
       ]),
@@ -1005,7 +1051,7 @@ export class Coop {
         u.id, u.team === 'ally' ? 0 : 1, u.kind === 'elite' ? 1 : u.kind === 'heavy' ? 2 : 0,
         u.state === 'alive' ? 0 : u.state === 'downed' ? 1 : 2,
         +u.x.toFixed(2), +u.z.toFixed(2), +u.yaw.toFixed(2), Math.round(u.hp),
-        u.burnT > 0 ? 1 : 0, u.moving ? 1 : 0, u.hitT > 0 ? 1 : 0, u.squad || 0, +(u.deadT || 0).toFixed(1),
+        u.burnT > 0 ? 1 : 0, u.moving ? 1 : 0, u.hitT > 0 ? 1 : 0, u.squad || 0, +(u.deadT || 0).toFixed(1), +(u.y || 0).toFixed(1),
       ]),
       stats: G.stats,
       events,
@@ -1155,7 +1201,7 @@ export class Coop {
         p.revTargetName = d.revTarget;
         p.hidden = d.hidden;
         if (this.localReloadHint <= 0) p.reloadT = d.reloadT;
-        p.strikeCd = d.strikeCd;
+        p.strikeCd = d.strikeCd; p.heliCd = d.heliCd || 0;
         if (d.ammo) d.ammo.forEach((pair, i) => { if (p.ammo[i]) { p.ammo[i].mag = pair[0]; p.ammo[i].res = pair[1]; } });
 
         // Mode switch (soldier <-> jet)
@@ -1188,8 +1234,15 @@ export class Coop {
           G.audio.jetEngine(0);
           G.hud.setJet(false);
         }
+        // gunship (host-authoritative pose; we only predict the look direction)
+        if (d.mode === 'heli' && d.heli) {
+          const s = G.heli.s;
+          if (G.mode !== 'heli') { G.mode = 'heli'; Object.assign(s, d.heli, { rotor: 0 }); G.heli.mesh.visible = true; G.hud.setHeli(true); }
+          else { s.x = lerp(s.x, d.heli.x, 0.45); s.y = lerp(s.y, d.heli.y, 0.45); s.z = lerp(s.z, d.heli.z, 0.45); s.tilt = d.heli.tilt; s.bank = d.heli.bank; s.time = d.heli.time; s.rounds = d.heli.rounds; s.rockets = d.heli.rockets;
+            if (Math.abs(Math.atan2(Math.sin(s.yaw - d.heli.yaw), Math.cos(s.yaw - d.heli.yaw))) > 0.35) s.yaw = d.heli.yaw; if (Math.abs(s.aim - d.heli.aim) > 0.35) s.aim = d.heli.aim; }
+        } else if (G.mode === 'heli') { G.mode = 'play'; G.heli.mesh.visible = false; G.audio.heliRotor(0); G.hud.setHeli(false); }
         p.mode = d.mode;
-        p.jet = d.jet;
+        p.jet = d.jet; p.heli = d.heli;
 
         if (!wasDown && d.downed) $('dead')?.classList.remove('hidden');
         if (wasDown && !d.downed) $('dead')?.classList.add('hidden');
@@ -1209,7 +1262,7 @@ export class Coop {
         // Remote player: store interpolation target
         p.hp = d.hp; if (d.maxHp) p.maxHp = d.maxHp; p.alive = d.alive; p.downed = d.downed; p.bleedT = d.bleedT;
         p.hidden = d.hidden; p.weapon = d.weapon; p.moving = d.moving; p.flameOn = d.flameOn;
-        p.mode = d.mode; p.jet = d.jet;
+        p.mode = d.mode; p.jet = d.jet; p.heli = d.heli; p.ads = !!d.ads;
         if (snap || !this.remoteInterp.has(d.id)) {
           p.x = d.x; p.y = d.y; p.z = d.z; p.yaw = d.yaw; p.pitch = d.pitch;
           this.remoteInterp.set(d.id, { tx: d.x, ty: d.y, tz: d.z, tyaw: d.yaw, tpitch: d.pitch });
@@ -1291,7 +1344,7 @@ export class Coop {
     const seen = new Set();
     const nextUnits = [];
     for (const d of list) {
-      const [id, tm, kd, st, x, z, yaw, hp, burn, mv, hit, squad, deadT] = d;
+      const [id, tm, kd, st, x, z, yaw, hp, burn, mv, hit, squad, deadT, uy] = d;
       seen.add(id);
       let u = this.unitMap.get(id);
       const team = tm === 0 ? 'ally' : 'enemy';
@@ -1309,7 +1362,7 @@ export class Coop {
       u._tx = x; u._tz = z; u._tyaw = yaw;
       u.team = team; u.kind = kind; u.state = state; u.hp = hp;
       u.burnT = burn ? 1 : 0; u.moving = !!mv; u.hitT = hit ? 0.08 : 0;
-      u.squad = squad; u.deadT = deadT;
+      u.squad = squad; u.deadT = deadT; u.y = uy || 0;
       nextUnits.push(u);
     }
     for (const id of this.unitMap.keys()) if (!seen.has(id)) this.unitMap.delete(id);
@@ -1424,7 +1477,8 @@ export class Coop {
     if (G.mode === 'play' && p.alive) {
       p.yaw -= inp.lookX;
       p.pitch = clamp(p.pitch - inp.lookY, -1.45, 1.45);
-      const sprint = inp.sprint && inp.moveY > 0 && !inp.fire, sp = sprint ? 10 : 6.5;
+      p.ads = !!inp.ads; p.adsK = adsApproach(p.adsK || 0, p.ads ? 1 : 0, dt);
+      const sprint = inp.sprint && inp.moveY > 0 && !inp.fire && !p.ads, sp = (sprint ? 10 : 6.5) * (1 - 0.45 * p.adsK);
       const f = inp.moveY, s = inp.moveX, sy = Math.sin(p.yaw), cy = Math.cos(p.yaw);
       let vx = (-sy * f + cy * s), vz = (-cy * f - sy * s);
       const l = Math.hypot(vx, vz); if (l > 1) { vx /= l; vz /= l; }
@@ -1467,6 +1521,11 @@ export class Coop {
       const vy = fy * s.speed * 0.85 - 4, g = 26, y0 = s.y - 1.5, T = (vy + Math.sqrt(Math.max(0, vy * vy + 2 * g * y0))) / g;
       G.jet.reticle.position.set(s.x + fx * s.speed * 0.85 * T, 0.3, s.z + fz * s.speed * 0.85 * T);
       if (Math.random() < dt * 25) G.fx.smk.spawn(s.x - fx * 8, s.y - fy * 8, s.z - fz * 8, 0, 0, 0, 0.8, 0.8, 2.5, [0.6, 0.6, 0.62, 0.25], [0.6, 0.6, 0.62, 0]);
+    } else if (G.mode === 'heli') {
+      // gunship: look is predicted locally (the host replays the same deltas), pose comes from snapshots
+      const s = G.heli.s; s.yaw -= inp.lookX * 0.85; s.aim = clamp(s.aim - inp.lookY * 0.85, -1.3, 0.22); s.rotor += dt * 30;
+      poseHeliMesh(G.heli.mesh, s); G.audio.heliRotor(1, G.heli.mesh.position); if (inp.fire) G.audio.minigun();
+      G.audio.loop('flame', 0);
     } else {
       G.audio.loop('flame', 0);
     }
@@ -1486,7 +1545,7 @@ export class Coop {
         mx: +inp.moveX.toFixed(2), my: +inp.moveY.toFixed(2),
         yaw: +p.yaw.toFixed(4), pitch: +p.pitch.toFixed(4),
         dlx: +this.pendingLookX.toFixed(4), dly: +this.pendingLookY.toFixed(4),
-        sp: !!inp.sprint, jp: !!inp.jump, fi: !!inp.fire, al: !!inp.alt,
+        sp: !!inp.sprint, jp: !!inp.jump, dn: !!inp.down, fi: !!inp.fire, al: !!(inp.alt || inp.ads),
         us: !!inp.use, rl: !!inp.reload, gu: !!gu, wp: p.weapon,
       });
       this.pendingLookX = 0;
@@ -1554,7 +1613,7 @@ export class Coop {
     G.nearDowned = best;
     G.nearDownedReviving = !!(best && inp.use);
 
-    this.syncRemoteJetVisuals(dt, this.collectJetList());
+    this.syncRemoteJetVisuals(dt, this.collectJetList()); this.syncRemoteHeliVisuals(dt, this.collectHeliList());
     this.updateHud();
   }
 
@@ -1575,6 +1634,7 @@ export class Coop {
     this.transport?.sendHost({ t: 'inp', mx: 0, my: 0, yaw: p.yaw, pitch: p.pitch, dlx: 0, dly: 0, wp: i });
   }
   clientToggleStrike() { this.transport?.sendHost({ t: 'strike' }); }
+  clientToggleHeli() { this.transport?.sendHost({ t: 'heli' }); }
   clientOrder(sel, x, z) { this.transport?.sendHost({ t: 'order', sel, x, z }); }
   clientClearOrders(sel) { this.transport?.sendHost({ t: 'order', sel, clear: true }); }
 
