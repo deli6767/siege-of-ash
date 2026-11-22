@@ -140,3 +140,10 @@ body.jet #xpbar{display:none}
 .cp-row .st.jet{color:#ffcf6a;font-weight:800}
 #compass .friend{font-weight:900;text-shadow:0 0 4px #000}
 #coopHud{align-items:flex-start;max-width:220px}#coopPill{font-size:11px}#coopTeam{min-width:150px}
+
+/* campaign */
+.cp.locked { opacity: .45; filter: grayscale(.6); }
+.cp.locked::after { content: '🔒'; position: absolute; top: 1px; right: 2px; font-size: 9px; }
+#menuCampaign { margin: 8px 0; }
+#menuCampaign button { background: #2e5f9e; }
+#menuCampaign .dim { font-size: 12px; opacity: .75; margin-top: 4px; }

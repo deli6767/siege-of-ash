@@ -23,6 +23,20 @@ URL flags: `?quality=low` (fewer particles and smaller shadows, good for weak la
 
 **Airstrike = you are the jet.** For about 22 s you fly over the city in a chase camera (V switches to cockpit view). Steer with the mouse or WASD, and hold Shift to boost. LMB drops bombs (a red ring on the ground shows where they will land) and RMB fires missiles at the crosshair. Bombs and missiles make huge explosions that kill troops, wreck buildings, and set them on fire. Your soldier is hidden and can't be hurt during the run. Press 4 to return early. When the run ends you're back on the ground.
 
+## The district campaign (new in v0.3)
+The city falls in **four districts**, played in order. A full run is meant to take roughly 45–90 minutes, and progress **saves automatically** so you can stop and pick it up later.
+1. **Outskirts:** A Market, B Mill
+2. **Foundry Quarter:** C Foundry, D Square
+3. **Old Town:** E Chapel, F Docks, G Barracks
+4. **The Keep**, a three-stage assault:
+   - **Stage I:** take the Keep Gate (H).
+   - **Stage II:** burn down the two **bastions** flanking the keep. They're toughened (2.5× HP) and the keep stays fortified while either one stands.
+   - **Stage III:** burn the keep. At 50% HP the garrison makes a **Last Stand**: a counter-attack, two extra tanks, and a barrage on you.
+
+Checkpoints in districts you haven't reached are **fortified** (shown greyed out with a 🔒). Nobody, you or your bots, can capture them yet, and your squads only push into the current district. Once you hold every checkpoint in a district you have to **hold them all for 90 s** against a counter-attack and an artillery barrage. Lose one and the timer resets. Each secured district gives +250 XP, the bastions +200, and the keep +500.
+
+**Saved progress:** every 30 s, and at each district or stage change, the game saves to `localStorage` (`soa_campaign`). The save holds the current district and keep stage, checkpoint ownership, collapsed buildings, keep HP, campaign clock, and stats. The menu then shows **CONTINUE CAMPAIGN** (district · minutes in · save time) next to **NEW CAMPAIGN**. A win or a loss clears the save. In co-op the host runs and saves the campaign, and district and stage ride in the snapshot so every guest sees the same objective and locks. Starting a co-op match from the lobby always begins a new campaign. `?test` turns the campaign off (open checkpoints, as in v0.2) unless you also pass `&campaign`.
+
 ## What's new in v0.2
 - **Bigger, more detailed city.** It's a 12×13 street grid with ~350 buildings. Buildings have hip, gable, or flat roofs with parapets, water tanks, AC units, and chimneys, plus balconies, awnings, doors, and shop signs. The streets have parked and wrecked cars that burn out and cook off in big blasts, plus lamp posts, crates, sandbag walls at checkpoints, and fountain plazas. Building detail hides past ~160 m (LOD).
 - **Dynamic lighting.** The battle starts in bright daylight. As the city burns (and as time passes) the sky, fog, sun, and exposure shift toward an ashy, smoky dusk, and windows and street lamps come on.
@@ -37,9 +51,9 @@ URL flags: `?quality=low` (fewer particles and smaller shadows, good for weak la
 
 ## Rules
 - **Checkpoints** (★ Camp, A Market, B Mill, C Foundry, D Square, E Chapel, F Docks, G Barracks, H Keep Gate). A side captures a zone by having more soldiers inside it than the other side; you count as 2. The capture bar fills faster when you outnumber them by more. Captured checkpoints become your army's forward spawn, and the one you captured most recently is your respawn point. The enemy counter-attacks every ~25–45 s (faster the more you hold) and can take zones back.
-- **The KEEP** only takes 25% damage until you hold the Keep Gate (H).
+- **The KEEP** only takes 25% damage until you hold the Keep Gate (H) and both bastions are down (campaign).
 - **No lives.** When you go down, you drop into a downed state. The nearest allied bot within 30 m runs over and holds to revive you (1.6 s, and your bleed-out pauses while it works). If nobody gets to you within 10 s, or you hold Space (or JMP on a phone) to give up early, you respawn at the checkpoint you captured most recently, or at the Camp.
-- **Win:** destroy the keep, or hold every checkpoint. **Lose:** only when every checkpoint, the Camp included, falls.
+- **Win:** destroy the keep. (With the campaign off, as in `?test`, holding every checkpoint also wins.) **Lose:** only when every checkpoint, the Camp included, falls.
 - **Armies:** up to 36 allies (44 at LV 7) vs 44 enemies at a time. Allies are split into 3 squads. Enemies are riflemen, elites, heavies, and grenadiers, plus tanks and artillery.
 - **Fire:** buildings have HP and heat. The flamethrower adds heat fast. Grenades, bombs, missiles, and red barrels add heat plus blast damage. Past the heat threshold a building catches fire, burns down its HP, chars (it switches to Greg's burnt texture), and collapses into smoking rubble. Collapses crush anyone next to them. Fire spreads to neighbours across alleys, and embers sometimes jump across streets.
 - **Restock** (green beams): refills ammo, fuel, and health. Each beam has a 20 s cooldown.
@@ -48,6 +62,7 @@ URL flags: `?quality=low` (fewer particles and smaller shadows, good for weak la
 ## Code map (`js/`)
 | File | What it owns |
 |---|---|
+| `campaign.js` | four-district campaign: fortified-district gating, 90 s district hold, keep stages I–III (gate → bastions → keep, Last Stand), localStorage save/continue |
 | `main.js` | renderer/scene/lights/sky, dynamic day→dusk lighting, **game state `G`**, input, camera, view-models, checkpoint capture, win/lose, main loop, test hooks (`window.__soa`) |
 | `world.js` | city generation (12×13 street grid, ~350 detailed buildings, keep, cars/lamps/crates/sandbags, medkits, LOD), spatial grid, raycast/pushOut collision, nav graph + A*, checkpoints, restocks, barrels, facade compositing |
 | `fire.js` | building damage → heat → ignite → spread → collapse; fire point-light pool |
@@ -93,12 +108,15 @@ How it works: PeerJS WebRTC, star topology. The **host runs the whole simulation
 python3 -m http.server 8812 &   # from this folder
 node tests/smoke.cjs            # headless Chrome (SwiftShader), writes shots/*.png
 node tests/coop.cjs             # 3 tabs over ?transport=local + a PeerJS sanity check, writes shots/coop_*.png
+node tests/campaign.cjs         # district gating, 90 s hold, save + CONTINUE, keep stages I-III, Last Stand, victory clears save
+node tests/pace.cjs             # campaign pacing estimate with a stand-in player (prints sim minutes per milestone)
+URL=https://deli6767.github.io/siege-of-ash/ node tests/live.cjs   # published build: solo + campaign + a real PeerJS join
 ```
 The co-op test checks room creation and the invite link, 3-player lobby, launch, client movement and shooting through the host, building fire and collapse sync, shared checkpoint capture, host↔guest revives, simultaneous per-player jets and bombs, **tank spawn, movement and destruction sync, a barrage on a guest (rings, label, banner, shells land), squad XP and level sync, medkit sync, identical campaign state on all tabs**, the PeerJS transport, and zero console errors across tabs.
 The smoke test covers loading with zero console errors and zero failed requests, Greg's GLB soldiers, jet and tank plus their sounds, elites and heavies, the noise AI, medkits, a tank aiming, firing, shrugging off rifle fire and dying to grenades, an artillery barrage (circles, banner, siren chain, explosions igniting buildings), XP and level unlocks, day-to-dusk lighting, the victory sting, both armies spawning, the asset pack wiring, rifle fire and hits, reload, the flamethrower igniting and damaging a building, fire spreading, a collapse, a grenade explosion damaging a building, checkpoint capture plus respawn moving there, the player going down and an allied bot reviving them, giving up with Space or bleeding out and respawning at the most recently captured checkpoint, ally down and E-revive, restock, opening the map and ordering a squad, the jet run (bombs, missiles, explosions, return to the soldier, cooldown), the keep falling into a victory, and the phone touch UI.
 
 ## Known gaps / TODO
-- Co-op has no host migration: if the host leaves, the match ends for everyone. There's no TURN relay. Clients only predict their own movement; everything else is host-authoritative with ~70 ms snapshot spacing plus network latency. Only progression is saved.
+- Co-op has no host migration: if the host leaves, the match ends for everyone. There's no TURN relay. Clients only predict their own movement; everything else is host-authoritative with ~70 ms snapshot spacing plus network latency. Campaign progress saves for solo players and co-op hosts only. Guests don't get a campaign save.
 - Only the nearest ~20 soldiers use the skinned models, and the far ones are box figures. There's no cover system beyond strafing, and the nav is a street-graph A*. Tanks use the same street graph and can't enter rubble-free alleys.
 - Building interiors aren't enterable. Rubble doesn't block movement.
 - Balance is a first pass (tanks 900 HP, barrages 140 dmg / 10 m). Enemy reinforcements are endless while the keep stands.

@@ -930,6 +930,7 @@ export class Coop {
       med: (W.medkits || []).map(k => [k.alive ? 1 : 0, k.temp ? 1 : 0, +k.x.toFixed(1), +k.z.toFixed(1)]),
       prog: G.prog ? { lv: G.prog.level, mxp: G.prog.matchXp } : null,
       light: +(G.light?.k || 0).toFixed(3),
+      camp: G.campaign ? { en: G.campaign.enabled ? 1 : 0, d: G.campaign.district, sec: +G.campaign.secureT.toFixed(1), st: G.campaign.stage, ls: G.campaign.lastStand ? 1 : 0 } : null,
     };
   }
   applyV2(m) {
@@ -945,6 +946,7 @@ export class Coop {
         for (const r of want) { const k = W.addMedkit(r[2], r[3], true); k.life = 1e9; }
       }
     }
+    if (m.camp && G.campaign) { const C = G.campaign; C.enabled = !!m.camp.en; C.district = m.camp.d; C.secureT = m.camp.sec; C.stage = m.camp.st; C.lastStand = !!m.camp.ls; }
     if (m.prog && G.prog) {
       this.hostLevel = m.prog.lv; this.hostMatchXp = m.prog.mxp;
       if (this._appliedLv !== m.prog.lv) { this._appliedLv = m.prog.lv; G.prog.applyAs(m.prog.lv); }

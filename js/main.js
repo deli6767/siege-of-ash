@@ -5,7 +5,7 @@ import { Tanks } from './tanks.js';
 import { Progression, UNLOCKS, xpFor, MAX_LEVEL } from './progression.js';
 import { FX } from './fx.js';
 import { audio } from './audio.js';
-import { updateBuildings, FireLights, ignite } from './fire.js';
+import { updateBuildings, FireLights, ignite, damageBuilding } from './fire.js';
 import { Army, SoldierRenderer, makeUnit, CAPS } from './units.js';
 import { Combat } from './combat.js';
 import { makePlayer, PlayerCtl, WEAPONS, aimDir } from './player.js';
@@ -15,9 +15,10 @@ import { HUD } from './hud.js';
 import { Touch } from './touch.js';
 import { loadAssets } from './assets.js';
 import { Coop, parseRoomLink } from './net-coop.js';
+import { Campaign, DISTRICTS } from './campaign.js';
 
 const Q = new URLSearchParams(location.search);
-const opts = { fresh: Q.has('fresh'), noTanks: Q.has('notanks'), quality: Q.get('quality') === 'low' ? 0.5 : 1, strike: Q.get('strike') || 'jet', test: Q.has('test'), mute: Q.has('mute'), seed: +(Q.get('seed') || 7) };
+const opts = { fresh: Q.has('fresh'), noTanks: Q.has('notanks'), quality: Q.get('quality') === 'low' ? 0.5 : 1, strike: Q.get('strike') || 'jet', test: Q.has('test'), campaign: !Q.has('test') || Q.has('campaign'), mute: Q.has('mute'), seed: +(Q.get('seed') || 7) };
 const $ = id => document.getElementById(id);
 // co-op: an invite link (#room=CODE, optional seed) must be parsed before the World is generated so every peer builds the same city
 const LINK = parseRoomLink(); if (LINK.seed) opts.seed = LINK.seed;
@@ -65,6 +66,7 @@ G.combat = new Combat(G); G.army = new Army(G); G.soldiers = G.renderer_soldiers
 G.player = makePlayer(); G.players.local = G.player; G.pc = new PlayerCtl(G);
 G.jet = new Jet(G); G.hud = new HUD(G); G.map = new TacMap(G);
 G.prog = new Progression(G, opts.fresh || opts.test); G.prog.apply(); G.player.hp = G.player.maxHp; CAPS.ally = 36 + (G.mods.squad || 0);
+G.campaign = new Campaign(G, opts.campaign); G.Campaign = Campaign;
 G.msg = (t, k) => G.hud.msg(t, k);
 // every player in the match (solo: just you). onFoot = alive, visible and not flying a jet.
 G.allPlayers = () => Object.values(G.players);
@@ -205,7 +207,9 @@ function updateCheckpoints(dt) {
     for (const pl of G.allPlayers()) if (G.onFoot(pl) && Math.hypot(pl.x - c.x, pl.z - c.z) < c.r) { a += 2; if (pl === p) G.playerCP = c; } // every living on-foot player counts
     c.allies = a; c.enemies = e; c.contested = a > 0 && e > 0;
     const diff = a - e;
-    if (diff !== 0 && !(c.id === 0 && diff < 0 && e < 3)) {
+    c.locked = !!G.campaign?.locked(c.id);
+    if (c.locked && diff > 0 && G.playerCP === c && (G.lockMsgT || 0) < G.t) { G.lockMsgT = G.t + 8; const d = DISTRICTS[G.campaign.districtOf(c.id)]; G.msg(`${c.name} is FORTIFIED — secure ${DISTRICTS[G.campaign.district].name} before assaulting ${d.name}`, 'warn'); }
+    if (diff !== 0 && !(c.id === 0 && diff < 0 && e < 3) && !(c.locked && diff > 0)) {
       const rate = 0.09 * Math.min(4, Math.abs(diff)) * (c.id === GATE_ID ? 0.7 : 1);
       const before = c.owner; c.prog = Math.max(-1, Math.min(1, c.prog + Math.sign(diff) * rate * dt));
       if (c.prog >= 1 && c.owner !== 'ally') { c.owner = 'ally'; c.capturedAt = G.t; G.stats.captures++; G.prog.add(100, 'capture'); audio.capture(true); G.msg(`${c.name} captured! Reinforcements will deploy here`, 'big'); G.coop?.emitFx({ k: 'msg', text: `${c.name} captured! Reinforcements will deploy here`, kind: 'big' }); G.world.colorCP(c); onOwnerChange(c); }
@@ -217,13 +221,15 @@ function updateCheckpoints(dt) {
   }
 }
 function onOwnerChange(c) {
-  if (c.id === GATE_ID) { G.keepShield = c.owner !== 'ally'; if (!G.keepShield) { G.msg('Keep Gate taken — the KEEP is vulnerable! BURN IT!', 'big'); G.coop?.emitFx({ k: 'msg', text: 'Keep Gate taken — the KEEP is vulnerable! BURN IT!', kind: 'big' }); } }
+  if (c.id === GATE_ID && !G.campaign?.enabled) { G.keepShield = c.owner !== 'ally'; if (!G.keepShield) { G.msg('Keep Gate taken — the KEEP is vulnerable! BURN IT!', 'big'); G.coop?.emitFx({ k: 'msg', text: 'Keep Gate taken — the KEEP is vulnerable! BURN IT!', kind: 'big' }); } }
   if (G.world.cps.every(x => x.owner !== 'ally')) endGame(false, 'Every checkpoint has fallen.');
-  if (G.world.cps.every(x => x.owner === 'ally')) setTimeout(() => !G.over && endGame(true, 'Every checkpoint is yours.'), 1500);
+  if (c.id === GATE_ID && G.campaign?.enabled && c.owner === 'ally') G.campaign.save();
+  if (!G.campaign?.enabled && G.world.cps.every(x => x.owner === 'ally')) setTimeout(() => !G.over && endGame(true, 'Every checkpoint is yours.'), 1500);
 }
 
 function endGame(win, why) {
   if (G.over) return; G.over = true; G.win = win; if (document.pointerLockElement) document.exitPointerLock();
+  if (G.campaign?.enabled && !G.coop?.isClient) Campaign.clear(); // the campaign is over either way
   if (win) G.prog.add(300, 'victory'); audio.sting(win); audio.stopTanks();
   if (G.mode === 'jet' && !G.coop?.isClient) G.jet.end(); G.toggleMap(false);
   if (G.coop?.isHost) G.coop.broadcastEnd(win, why); // carries the last XP/FX events so clients' end screens match
@@ -231,7 +237,7 @@ function endGame(win, why) {
   $('endTitle').textContent = win ? 'VICTORY' : 'DEFEAT'; $('endTitle').className = win ? 'win' : 'lose'; $('endWhy').textContent = why;
   $('endStats').innerHTML = [
     ['City burned', G.burnPct() + '%'], ['Buildings collapsed', s.collapsed], ['Enemies you killed', s.kills], ['Checkpoints captured', s.captures],
-    ['Allies revived', s.revives], ['Explosions', s.explosions], ['Airstrikes', s.strikes], ['Tanks destroyed', s.tanksKilled || 0], ['Barrages survived', s.barrages || 0], ['XP earned', G.prog.matchXp], ['Level', G.prog.level], ['Time', Math.floor(G.t / 60) + ':' + String(Math.floor(G.t % 60)).padStart(2, '0')],
+    ['Allies revived', s.revives], ['Explosions', s.explosions], ['Airstrikes', s.strikes], ['Districts secured', (G.campaign?.secured || []).filter(Boolean).length + (win ? 1 : 0) + ' / 4'], ['Tanks destroyed', s.tanksKilled || 0], ['Barrages survived', s.barrages || 0], ['XP earned', G.prog.matchXp], ['Level', G.prog.level], ['Time', Math.floor(G.t / 60) + ':' + String(Math.floor(G.t % 60)).padStart(2, '0')],
   ].map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join('');
   $('end').classList.remove('hidden'); $('hud').classList.add('dim');
 }
@@ -273,7 +279,7 @@ function step(dt) {
     if (G.mode === 'play') { G.pc.update(dt, inp); updateDowned(dt); if (p.strikeCd > 0) p.strikeCd -= dt; }
     G.jet.update(dt, inp);
     G.army.update(dt); G.tanks.update(dt); G.combat.updateProjectiles(dt); G.world.updateMedkits(dt, G.t);
-    updateBuildings(G, dt); updateCheckpoints(dt);
+    updateBuildings(G, dt); updateCheckpoints(dt); G.campaign.update(dt);
     G.coop?.stepHost(dt);
   }
   G.crackleT = (G.crackleT || 0) - dt;
@@ -340,22 +346,33 @@ function showMenuProg() {
     (nx ? `<span class="dim">Next unlock (LV ${nx.lvl}): ${nx.name} — ${nx.desc}</span>` : '') +
     (pg.level > 1 ? `<div class="dim">Unlocked: ${UNLOCKS.filter(u => u && u.lvl <= pg.level).map(u => u.name).join(' · ')}</div>` : '');
 }
-showMenuProg();
-function start() {
+function showMenuCampaign() {
+  const sv = opts.campaign ? Campaign.saved(opts.seed) : null, el = $('menuCampaign'); if (!el) return;
+  if (sv) {
+    const d = sv.district < 3 ? `District ${sv.district + 1}/4 · ${DISTRICTS[sv.district].name}` : `The Keep · Stage ${['I', 'I', 'II', 'III'][sv.stage] || 'I'}`;
+    el.innerHTML = `<button id="continue">CONTINUE CAMPAIGN</button><div class="dim">${d} · ${Math.floor(sv.t / 60)} min in · saved ${new Date(sv.savedAt).toLocaleString()}</div>`;
+    $('play').textContent = 'NEW CAMPAIGN'; $('continue').onclick = () => { G.campaign.load(sv); start(true); };
+  } else el.innerHTML = opts.campaign ? '<div class="dim">Campaign: 4 districts → 3-stage keep assault · progress saves automatically</div>' : '';
+}
+showMenuProg(); showMenuCampaign();
+function start(resumed) {
   audio.init(); audio.resume?.(); $('menu').classList.add('hidden'); $('hud').classList.remove('hidden');
-  G.mode = 'play'; if (!G.coop?.isClient) G.t = 0; G.hud.weaponChanged(); G.msg('Storm the city! Capture checkpoints, burn it down, destroy the KEEP.', 'big');
+  if (resumed !== true && G.campaign?.enabled && !G.coop?.isClient) Campaign.clear();
+  G.mode = 'play'; if (!G.coop?.isClient && resumed !== true) G.t = 0; G.hud.weaponChanged();
+  if (resumed === true) { const sp = G.respawnPoint(); [G.player.x, G.player.z] = G.world.pushOut(sp.x, sp.z + 6, 0.5); G.msg('Campaign resumed — ' + G.campaign.objective().replace(/<[^>]+>/g, ''), 'big'); }
+  else G.msg(G.campaign?.enabled ? 'Storm the city! District 1: capture the Market (A) and the Mill (B).' : 'Storm the city! Capture checkpoints, burn it down, destroy the KEEP.', 'big');
   if (!G.touch.active && !opts.test) { try { const r = cvs.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (_) {} }
 }
 G.startGame = start;
 G.coop = new Coop(G); // after world/combat/army/soldiers/player/jet/hud/map exist
-$('play').onclick = start;
+$('play').onclick = () => start();
 $('again').onclick = () => location.reload();
 $('muteBtn').onclick = () => { audio.setMuted(!audio.muted); $('muteBtn').textContent = audio.muted ? '🔇' : '🔊'; };
 loadAssets(G).catch(() => {});
 
 // ---------- test hooks (used by tests/*.cjs; harmless in normal play)
 window.__soa = {
-  G, coop: G.coop, collapse: (b) => import('./fire.js').then(m => m.collapse(G, b)), start, step: G.step, WEAPONS, aimDir, makeUnit, KEEP_POS, CP_DEFS, GATE_ID, BOUNDS, xpFor,
+  G, coop: G.coop, damageBuilding: (b, d, h, s) => damageBuilding(G, b, d, h, s), collapse: (b) => import('./fire.js').then(m => m.collapse(G, b)), start, step: G.step, WEAPONS, aimDir, makeUnit, KEEP_POS, CP_DEFS, GATE_ID, BOUNDS, xpFor,
   aimAt(x, y, z) { const p = G.player, dx = x - p.x, dy = y - (p.y + p.eye), dz = z - p.z; p.yaw = Math.atan2(-dx, -dz); p.pitch = Math.atan2(dy, Math.hypot(dx, dz)); },
   teleport(x, z) { const p = G.player; [p.x, p.z] = G.world.pushOut(x, z, 0.5); p.y = 0; },
   press(code, down = true) { if (down) dispatchEvent(new KeyboardEvent('keydown', { code })); else dispatchEvent(new KeyboardEvent('keyup', { code })); },

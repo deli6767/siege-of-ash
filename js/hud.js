@@ -54,7 +54,7 @@ export class HUD {
     $('burnPct').textContent = G.burnPct() + '%';
     $('troops').innerHTML = `<b style="color:#8fc2ff">${G.army.alive('ally')}</b> vs <b style="color:#ff7a6a">${G.army.alive('enemy')}</b>`;
     for (const c of G.world.cps) {
-      c.el.className = 'cp ' + c.owner + (c.contested ? ' contested' : '');
+      c.el.className = 'cp ' + c.owner + (c.contested ? ' contested' : '') + (G.campaign?.locked(c.id) ? ' locked' : '');
       c.el.querySelector('i').style.width = Math.abs(c.prog) * 100 + '%'; c.el.querySelector('i').style.background = c.prog > 0 ? '#3d8bff' : '#e0362b';
     }
     // objective
@@ -63,7 +63,8 @@ export class HUD {
     if (G.world.keep.collapsed) obj = 'The keep has fallen!';
     else if (left) obj = `Capture checkpoints (${left} left) · Burn the city · Destroy the KEEP`;
     else obj = 'All checkpoints taken! Burn the KEEP!';
-    if (G.keepShield && !G.world.keep.collapsed) obj += ' <span class="dim">(Keep is fortified until Keep Gate is captured)</span>';
+    const co = G.campaign?.objective(); if (co && !G.world.keep.collapsed) obj = co;
+    else if (G.keepShield && !G.world.keep.collapsed) obj += ' <span class="dim">(Keep is fortified until Keep Gate is captured)</span>';
     $('objective').innerHTML = obj;
     // progress (capture / revive)
     const pr = $('prog'); let show = false;

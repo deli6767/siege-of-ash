@@ -10,6 +10,7 @@ export const IGNITE = 30;
 export function damageBuilding(G, b, dmg, heat = 0, src = 'player') {
   if (b.collapsed || b.static || G.coop?.isClient) return; // co-op: the host owns building damage
   if (b.isKeep && G.keepShield) { dmg *= 0.25; heat *= 0.4; }
+  if (b.isBastion && G.campaign?.bastionShielded()) { dmg *= 0.25; heat *= 0.4; }
   b.hp -= dmg; b.heat += heat; b.lastHitBy = src;
   if (!b.burning && b.heat >= IGNITE) ignite(G, b);
   if (b.hp <= 0) collapse(G, b);
@@ -20,10 +21,16 @@ export function ignite(G, b, heatAdd = 0) { // (heatAdd kept for co-op API compa
   b.burning = true; b.fire = Math.max(b.fire, 0.15); G.stats.ignited++;
   if (b.isKeep) G.msg('THE KEEP IS ON FIRE!', 'big');
 }
-export function collapse(G, b) {
+export function collapse(G, b, quiet = false) {
   if (b.collapsed) return;
-  b.collapsed = true; b.collapseT = 0; b.hp = 0; b.ember = 22; G.stats.collapsed++;
+  b.collapsed = true; b.collapseT = 0; b.hp = 0; b.ember = 22; if (!quiet) G.stats.collapsed++;
   const { fx, audio, camera } = G;
+  if (quiet) { // restoring a saved campaign: straight to rubble, no FX, no damage, no XP
+    b.collapseT = 2.4; b.ember = 0; b.burning = false; b.fire = 0; b.group.visible = false;
+    const rub = new THREE.Group(), m = G.world.rubbleMat, n = Math.min(14, 4 + (b.w * b.d / 40) | 0);
+    for (let i = 0; i < n; i++) { const s = rand(1.5, 4), r = new THREE.Mesh(new THREE.BoxGeometry(s * rand(1, 2), s * rand(0.4, 0.9), s), m); r.position.set(b.x + rand(-b.w / 2.3, b.w / 2.3), s * 0.25, b.z + rand(-b.d / 2.3, b.d / 2.3)); r.rotation.set(rand(-0.4, 0.4), rand(0, 3), rand(-0.4, 0.4)); rub.add(r); }
+    G.scene.add(rub); b.rubble = rub; return;
+  }
   const dist = camera.position.distanceTo(new THREE.Vector3(b.x, b.h / 2, b.z));
   audio.collapse(dist); fx.addShake(Math.max(0, 1.2 * (1 - dist / 90)));
   for (let i = 0; i < 26; i++) fx.dust(b.x + rand(-b.w / 2, b.w / 2), rand(0.5, 3), b.z + rand(-b.d / 2, b.d / 2), 1.4);
@@ -42,7 +49,8 @@ export function collapse(G, b) {
   for (const u of G.units) if (u.state !== 'dead' && boxDistXZ(u.x, u.z, b.boxes[0]) < 2) G.combat.damageUnit(u, 300, 'crush');
   for (const p of G.allPlayers()) if (G.onFoot(p) && boxDistXZ(p.x, p.z, b.boxes[0]) < 1.5) G.combat.damagePlayer(40, b.x, b.z, p);
   if (b.lastHitBy === 'player' || b.lastHitBy === 'jet') { G.stats.burnedByYou++; G.prog?.add(b.isKeep ? 500 : 15, b.isKeep ? 'KEEP' : 'building'); }
-  if (b.isKeep) G.msg('THE KEEP HAS FALLEN!', 'big'); else if (dist < 70) G.msg('Building collapsed', 'small');
+  if (b.isBastion) G.msg('A BASTION HAS FALLEN!', 'big');
+  if (b.isKeep) G.msg('THE KEEP HAS FALLEN!', 'big'); else if (dist < 70 && !b.isBastion) G.msg('Building collapsed', 'small');
   if (b.isKeep) G.onKeepDestroyed();
 }
 

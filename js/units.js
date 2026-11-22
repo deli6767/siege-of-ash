@@ -3,6 +3,8 @@
 import * as THREE from 'three';
 import { rand, clamp } from './util.js';
 import { CP_DEFS, KEEP_POS, KEEP_FRONT, KEEP_HOME, GATE_ID } from './world.js';
+import { DISTRICTS } from './campaign.js';
+const DISTRICT_HOLD = G => DISTRICTS[G.campaign.district].cps.map(i => G.world.cps[i]);
 
 export const CAPS = { ally: 36, enemy: 44 };
 // enemy kinds: rifle (base), elite (tougher, accurate, flanks), heavy (LMG, slow, very tough)
@@ -141,7 +143,9 @@ export class Army {
       const front = cps.filter(c => c.owner === 'ally').sort((a, b) => a.z - b.z)[0] || cps[0];
       const threatened = cps.filter(c => c.owner === 'ally' && c.enemies > 0 && Math.hypot(c.x - u.x, c.z - u.z) < 80)[0];
       if (threatened && u.squad === 2) return { x: threatened.x + u.holdOff[0], z: threatened.z + u.holdOff[1] };
-      const tgt = cps.filter(c => c.owner !== 'ally').sort((a, b) => Math.hypot(a.x - front.x, a.z - front.z) - Math.hypot(b.x - front.x, b.z - front.z));
+      let tgt = cps.filter(c => c.owner !== 'ally' && !G.campaign?.locked(c.id)); // campaign: only push into the current district
+      if (!tgt.length && G.campaign?.enabled && G.campaign.district < 3 && G.campaign.secureT > 0) tgt = DISTRICT_HOLD(G); // holding: defend the district
+      tgt = tgt.sort((a, b) => Math.hypot(a.x - front.x, a.z - front.z) - Math.hypot(b.x - front.x, b.z - front.z));
       const pick = tgt[Math.min(u.squad === 1 ? 1 : 0, tgt.length - 1)];
       if (pick) return { x: pick.x + u.holdOff[0], z: pick.z + u.holdOff[1] };
       return { x: 0 + u.holdOff[0] * 3, z: KEEP_FRONT + 8 + u.holdOff[1] };
