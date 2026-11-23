@@ -621,15 +621,11 @@ export class Coop {
       const sel = typeof msg.sel === 'number' ? msg.sel : -1;
       const list = sel < 0 ? [0, 1, 2] : [sel];
       if (msg.clear) {
-        for (const s of list) G.squadOrders[s] = null;
-        for (const u of G.units) if (u.team === 'ally') u.objT = 0;
+        G.army.clearOrders(list);
         G.msg(`${p.name}: squads on auto`, 'small');
         this.emitFx({ k: 'msg', text: `${p.name}: squads on auto`, kind: 'small' });
       } else if (Number.isFinite(msg.x) && Number.isFinite(msg.z)) {
-        for (const s of list) {
-          G.squadOrders[s] = { x: msg.x, z: msg.z, t: G.t };
-          for (const u of G.units) if (u.team === 'ally' && u.squad === s) u.objT = 0;
-        }
+        for (const s of list) G.army.setOrder(s, msg.x, msg.z);
         const label = sel < 0 ? 'All squads' : ['Alpha', 'Bravo', 'Charlie'][sel] || 'Squad';
         G.msg(`${p.name} ordered ${label}`, 'good');
         this.emitFx({ k: 'msg', text: `${p.name} ordered ${label}`, kind: 'good' });

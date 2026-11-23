@@ -58,6 +58,7 @@ export class Campaign {
       if (st !== this.stage) {
         const prev = this.stage; this.stage = st;
         if (st === 2 && prev < 2) this.say(`KEEP STAGE II — burn the ${this.bastionsLeft()} BASTIONS flanking the keep!`, 'big');
+        if (st > prev) this.advanceArmy();
         if (st === 3) { this.say('KEEP STAGE III — the bastions are down! BURN THE KEEP!', 'big'); G.prog.add(120, 'bastions'); }
         if (st === 1 && prev > 1) this.say('The Keep Gate fell back to the enemy — retake it!', 'warn');
         this.save();
@@ -76,7 +77,15 @@ export class Campaign {
     G.prog.add(150, 'district'); G.stats.districts = (G.stats.districts || 0) + 1;
     this.say(this.district < 3 ? `${d.name} SECURED! Next district: ${DISTRICTS[this.district].name}` : `${d.name} SECURED! On to THE KEEP — take the Keep Gate (H)`, 'big');
     if (this.district === 3) this.stage = 1;
+    this.advanceArmy();
     this.save();
+  }
+  // district / keep stage secured: map orders are finished (squads go back on auto and push to the new objective);
+  // assignGarrisons right away so only ~3 stay behind at each held checkpoint and everyone else advances now
+  advanceArmy() {
+    const G = this.G; if (!G.army) return;
+    const n = G.army.clearOrders?.() || 0; G.army.assignGarrisons?.(); G.army.garT = 2;
+    if (n) this.say('Squad orders complete: all squads back on auto, advancing', 'small');
   }
   say(text, kind) { this.G.msg(text, kind); this.G.coop?.emitFx({ k: 'msg', text, kind }); }
   objective() {

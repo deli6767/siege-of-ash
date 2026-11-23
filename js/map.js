@@ -21,10 +21,10 @@ export class TacMap {
     const G = this.G;
     if (G.coop?.isClient) { G.coop.clientOrder(this.sel, x, z); G.msg(`${this.sel < 0 ? 'All squads' : SQUADS[this.sel]}: order sent to host`, 'good'); G.audio.tone({ type: 'square', f: 880, dur: 0.06, vol: 0.12 }); return; }
     const list = this.sel < 0 ? [0, 1, 2] : [this.sel];
-    for (const s of list) { G.squadOrders[s] = { x, z, t: G.t }; for (const u of G.units) if (u.team === 'ally' && u.squad === s) u.objT = 0; }
+    for (const s of list) G.army.setOrder(s, x, z);
     G.msg(`${this.sel < 0 ? 'All squads' : SQUADS[this.sel]}: move/attack ordered`, 'good'); G.audio.tone({ type: 'square', f: 880, dur: 0.06, vol: 0.12 });
   }
-  clear() { const G = this.G; if (G.coop?.isClient) { G.coop.clientClearOrders(this.sel); return; } const list = this.sel < 0 ? [0, 1, 2] : [this.sel]; for (const s of list) G.squadOrders[s] = null; for (const u of G.units) if (u.team === 'ally') u.objT = 0; G.msg('Squads on auto: capture nearest checkpoint', 'small'); }
+  clear() { const G = this.G; if (G.coop?.isClient) { G.coop.clientClearOrders(this.sel); return; } const list = this.sel < 0 ? [0, 1, 2] : [this.sel]; G.army.clearOrders(list); G.msg('Squads on auto: capture nearest checkpoint', 'small'); }
   layout() {
     const W = innerWidth, H = innerHeight, bw = BOUNDS.x1 - BOUNDS.x0, bh = BOUNDS.z1 - BOUNDS.z0;
     const s = Math.min((W - 40) / bw, (H - 120) / bh); this.s = s; this.cv.width = Math.round(bw * s); this.cv.height = Math.round(bh * s);

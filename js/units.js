@@ -151,6 +151,8 @@ export class Army {
       let tgt = cps.filter(c => c.owner !== 'ally' && !G.campaign?.locked(c.id)); // campaign: only push into the current district
       if (!tgt.length && G.campaign?.enabled && G.campaign.district < 3 && G.campaign.secureT > 0) tgt = DISTRICT_HOLD(G); // holding: defend the district
       tgt = tgt.sort((a, b) => Math.hypot(a.x - front.x, a.z - front.z) - Math.hypot(b.x - front.x, b.z - front.z));
+      // campaign: Alpha + Bravo always push the CURRENT district; a rear point the enemy grabbed back is retaken by Charlie (the reserve)
+      const Cm = G.campaign; if (Cm?.enabled && Cm.district < 4) { const cur = c => Cm.districtOf(c.id) >= Cm.district; const a = tgt.filter(cur), r = tgt.filter(c => !cur(c)); if (a.length && r.length) tgt = u.squad === 2 ? [...r, ...a] : a; else if (!a.length && Cm.district === 3 && u.squad !== 2) tgt = []; } // keep stages II/III: storm the keep
       const pick = tgt[Math.min(u.squad === 1 ? 1 : 0, tgt.length - 1)];
       if (pick) return { x: pick.x + u.holdOff[0], z: pick.z + u.holdOff[1] };
       return { x: 0 + u.holdOff[0] * 3, z: KEEP_FRONT + 8 + u.holdOff[1] };
@@ -196,7 +198,10 @@ export class Army {
     for (const c of cps) {
       const gar = allies.filter(u => u.role === 'garrison' && u.home === c.id);
       if (c.owner !== 'ally') { for (const u of gar) { u.role = 'assault'; u.home = -1; u.objT = 0; } continue; }
-      const want = c.id === 0 ? 2 : PER;
+      // ~3 at checkpoints of the current + previous district; deep-rear points (2+ districts behind the front) keep 1 lookout, so the
+      // garrisons don't soak up half the army by the keep stages
+      const C = G.campaign, dd = C?.enabled ? C.district - C.districtOf(c.id) : 0;
+      const want = c.id === 0 ? (C?.enabled && C.district >= 1 ? 1 : 2) : dd >= 2 ? 1 : PER;
       if (gar.length > want) for (const u of gar.slice(want)) { u.role = 'assault'; u.home = -1; u.objT = 0; }
       else if (gar.length < want) {
         const free = allies.filter(u => u.role !== 'garrison' && !G.squadOrders[u.squad] && Math.hypot(u.x - c.x, u.z - c.z) < 70).sort((a, b) => Math.hypot(a.x - c.x, a.z - c.z) - Math.hypot(b.x - c.x, b.z - c.z));
@@ -213,9 +218,32 @@ export class Army {
     const u = makeUnit('enemy', b.x + rand(-b.w / 4, b.w / 4), b.z + rand(-b.d / 4, b.d / 4), 'roof', -1, 0, 'sniper'); u.y = b.h + 0.05; u.roofB = b; u.grenadier = false;
     G.units.push(u); return u;
   }
+  // ---- map orders (v0.4.1). An order placed on a checkpoint we don't hold is an ATTACK order: it completes (squad back on auto)
+  // as soon as that checkpoint is ours. Every order is also cleared when a district / keep stage is secured, so a squad sent to
+  // A in district 1 can never stay parked there for the rest of the siege. Orders still override the auto objective until then.
+  setOrder(s, x, z) {
+    const G = this.G, c = G.world.cps.filter(c => Math.hypot(c.x - x, c.z - z) < (c.r || 14) + 12).sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z))[0];
+    G.squadOrders[s] = { x, z, t: G.t, cp: c && c.owner !== 'ally' ? c.id : -1 };
+    if (this.squads?.[s]) this.squads[s].flank = null; // a fresh order cancels the squad's own flanking move
+    for (const u of G.units) if (u.team === 'ally' && u.squad === s) { u.objT = 0; if (u.role === 'garrison') { u.role = 'assault'; u.home = -1; } }
+  }
+  clearOrders(list = [0, 1, 2]) {
+    const G = this.G; let n = 0;
+    for (const s of list) { if (G.squadOrders[s]) n++; G.squadOrders[s] = null; }
+    for (const u of G.units) if (u.team === 'ally') u.objT = 0;
+    return n;
+  }
+  checkOrders() {
+    const G = this.G, done = [];
+    G.squadOrders.forEach((o, s) => { if (o && o.cp >= 0 && G.world.cps[o.cp]?.owner === 'ally') { done.push(s); G.squadOrders[s] = null; } });
+    if (!done.length) return;
+    for (const u of G.units) if (u.team === 'ally' && done.includes(u.squad)) u.objT = 0;
+    const names = ['Alpha', 'Bravo', 'Charlie'], text = `${done.length === 3 ? 'All squads' : done.map(s => names[s]).join(' + ')}: objective taken, back on auto`;
+    G.msg(text, 'small'); G.coop?.emitFx?.({ k: 'msg', text, kind: 'small' });
+  }
   update(dt) {
     const G = this.G, W = G.world;
-    if ((this.garT = (this.garT ?? 1) - dt) <= 0) { this.garT = 2; this.assignGarrisons(); }
+    if ((this.garT = (this.garT ?? 1) - dt) <= 0) { this.garT = 2; this.checkOrders(); this.assignGarrisons(); }
     if ((this.roofT = (this.roofT ?? 25) - dt) <= 0) { // top up rooftop snipers around the contested district
       this.roofT = 25 + rand(0, 10);
       if (G.units.filter(u => u.role === 'roof' && u.state !== 'dead').length < 6) { const c = G.world.cps.filter(c => c.owner === 'enemy' && c.id !== 0 && !G.campaign?.locked(c.id)); if (c.length) this.spawnRoofSniper(c[(Math.random() * c.length) | 0]); }
@@ -285,7 +313,8 @@ export class Army {
     u.objT -= dt;
     if (u.objT <= 0) {
       u.objT = 2.5 + Math.random() * 2; const g = this.objective(u);
-      if (!u.goal || Math.hypot(g.x - u.goal.x, g.z - u.goal.z) > 3 || u.stuck > 1.5) {
+      // (also re-path when the path ran out short of the goal, e.g. after being pulled into cover/combat; otherwise the soldier idles forever)
+      if (!u.goal || Math.hypot(g.x - u.goal.x, g.z - u.goal.z) > 3 || u.stuck > 1.5 || (!u.path.length && Math.hypot(g.x - u.x, g.z - u.z) > 8)) {
         // anti-clumping: a unit stuck again and again (wedged on a corner / nav trap) first steps back onto the nearest street line
         if (u.stuck > 1.5) u.stuckN = (u.stuckN || 0) + 1; else u.stuckN = 0;
         u.goal = g; u.path = W.findPath(u.x, u.z, g.x, g.z); u.stuck = 0;

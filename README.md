@@ -1,4 +1,4 @@
-# Siege of Ash (v0.4 — performance pass, gunship, ADS, smarter allies)
+# Siege of Ash (v0.4.1 — allies advance after each district)
 
 Browser FPS for Delon. Storm a walled city with your own army, take the enemy checkpoints, burn the city down, and destroy the KEEP. three.js r170 (vendored), no build step, no server code.
 
@@ -25,6 +25,12 @@ URL flags: `?quality=low` (fewer particles and smaller shadows, good for weak la
 | Revive | hold E next to a downed ally (1.6 s) | hold E |
 
 **Airstrike = you are the jet.** For about 22 s you fly over the city in a chase camera (V switches to cockpit view). Steer with the mouse or WASD, and hold Shift to boost. LMB drops bombs (a red ring on the ground shows where they will land) and RMB fires missiles at the crosshair. Bombs and missiles make huge explosions that kill troops, wreck buildings, and set them on fire. Your soldier is hidden and can't be hurt during the run. Press 4 to return early. When the run ends you're back on the ground.
+
+## What's new in v0.4.1
+- **Fixed: the army stopped advancing after District 1.** Map orders never expired, so a squad ordered onto A (or "All squads" sent there) stayed parked on it for the rest of the siege. Now an order placed on an enemy checkpoint is an *attack* order that completes when the point is captured, and all orders are cleared when a district or keep stage is secured. Squads go back on auto and push to the new district. Plain move orders still override auto until then.
+- Only about 3 soldiers stay at each checkpoint of the current and previous district, and 1 lookout stays at deeper rear points. Everyone else advances. Alpha and Bravo always push the current district, Charlie (the reserve) retakes rear points the enemy grabs back, and in Keep Stages II–III the army storms the keep.
+- Soldiers whose path ran out short of their goal (after being pulled into cover or a fight) now re-path instead of idling.
+- New regression test: `tests/advance.cjs` covers D1→D2, D2→D3, D3→Keep and Keep Stage I→II, with and without orders.
 
 ## What's new in v0.4
 - **Performance pass.** Draw calls are down about 54% and triangles about 41% at High (headless average over 6 views, before and after: 1034 → 473 calls, 217k → 127k tris). Barrels, trees, scorch marks and bullet holes are instanced. Sandbags, crates, awnings and rubble are merged meshes. There are fewer shadow casters, with a 1024 shadow map at High, and particles and lights are capped. LOS and raycasts use a grid DDA. Far soldiers and tanks are culled and their animation is throttled. Pixel ratio is capped at 1.5, and the HUD DOM refreshes at 15 Hz.
