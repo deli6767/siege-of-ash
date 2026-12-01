@@ -187,19 +187,30 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); i
   await page.keyboard.press('4'); await wait(200);
   ok(await ev(() => G.mode === 'play'), 'airstrike is on cooldown after use');
 
-  // ---- GUNSHIP: key 5 -> fly the attack helicopter (LMB minigun, RMB rocket salvo), 30 s run, 90 s cooldown
+  // ---- GUNSHIP: Greg's GLB (rotors, chin gun, pods) + samples; key 5 -> fly (LMB minigun, RMB rocket salvo), 30 s run, 90 s cooldown
+  await until(() => (G.assetsLoaded || []).includes('gunshipModel') && (G.audio.samples.heliLoop || []).length && (G.audio.samples.minigun || []).length && (G.audio.samples.rocketLaunch || []).length, null, 45000);
+  const loaded = await ev(() => ({ assets: G.assetsLoaded || [], heli: !!(G.audio.samples.heliLoop || []).length, mg: !!(G.audio.samples.minigun || []).length, rk: !!(G.audio.samples.rocketLaunch || []).length, nodes: (() => { const ud = G.heli.mesh && G.heli.mesh.userData; return !!(ud && ud.rotor && ud.tail && ud.gun && ud.podL && ud.podR); })() }));
+  ok(loaded.assets.includes('gunshipModel') && loaded.nodes, `Greg's gunship GLB loaded (assets ${loaded.assets.filter(k => /gunship|jet|tank|soldier/i.test(k)).join(',') || loaded.assets.join(',')}; rotors/gun/pods present)`);
+  ok(loaded.heli && loaded.mg && loaded.rk, 'gunship samples loaded (heliLoop, minigun, rocketLaunch)');
   await ev(() => { G.player.heliCd = 0; const c = G.world.cps[3]; __soa.teleport(c.x, c.z + 40); G.player.yaw = 0; for (let i = 0; i < 6; i++) { const u = __soa.makeUnit('enemy', c.x + i * 2 - 5, c.z + 5); G.units.push(u); } });
   await wait(200); ok(await ev(() => document.getElementById('heliCdBox').classList.contains('ready')), 'HUD gunship icon shows READY');
   const hk0 = await ev(() => ({ ex: G.stats.explosions, k: G.stats.enemiesKilled }));
+  await ev(() => { G.audio.played = {}; });
   await page.keyboard.press('5'); await gwait(1.5);
-  const h0 = await ev(() => ({ mode: G.mode, hidden: G.player.hidden, hud: !document.getElementById('heliHud').classList.contains('hidden'), y: G.heli.s.y }));
+  const h0 = await ev(() => ({ mode: G.mode, hidden: G.player.hidden, hud: !document.getElementById('heliHud').classList.contains('hidden'), y: G.heli.s.y, rotor: G.heli.mesh.userData.rotor && G.heli.mesh.userData.rotor.rotation.y, tail: G.heli.mesh.userData.tail && G.heli.mesh.userData.tail.rotation.x }));
   ok(h0.mode === 'heli' && h0.hidden && h0.hud, `key 5 calls the gunship and you fly it (mode ${h0.mode}, alt ${h0.y.toFixed(0)}m, HUD shown)`);
+  await page.screenshot({ path: OUT + '14a_gunship_flight.png' });
+  const spin0 = await ev(() => ({ r: G.heli.mesh.userData.rotor.rotation.y, t: G.heli.mesh.userData.tail.rotation.x, g: G.heli.mesh.userData.gun.rotation.x }));
+  await gwait(0.6);
+  const spin1 = await ev(() => ({ r: G.heli.mesh.userData.rotor.rotation.y, t: G.heli.mesh.userData.tail.rotation.x, g: G.heli.mesh.userData.gun.rotation.x }));
+  ok(spin1.r !== spin0.r && spin1.t !== spin0.t, `gunship rotors animate (main ${spin0.r.toFixed(2)} -> ${spin1.r.toFixed(2)}, tail ${spin0.t.toFixed(2)} -> ${spin1.t.toFixed(2)})`);
   await ev(() => { G.heli.s.pitch = -0.3; });
   await page.mouse.down(); await gwait(1.2); await page.screenshot({ path: OUT + '14b_gunship_minigun.png' }); await page.mouse.up();
   await page.mouse.down({ button: 'right' }); await gwait(0.2); await page.mouse.up({ button: 'right' }); await gwait(1.2); await page.screenshot({ path: OUT + '14c_gunship_rockets.png' });
-  const h1 = await ev(() => ({ r: G.heli.s.rounds, k: G.heli.s.rockets, ex: G.stats.explosions, kills: G.stats.enemiesKilled, rotor: !!G.audio.heliActive || !!G.audio.heliRotorOn }));
+  const h1 = await ev(() => ({ r: G.heli.s.rounds, k: G.heli.s.rockets, ex: G.stats.explosions, kills: G.stats.enemiesKilled, played: Object.assign({}, G.audio.played || {}) }));
   ok(h1.r > 15 && h1.k >= 4, `gunship minigun fires (${h1.r} rounds) and RMB fires a salvo of 4 rockets (${h1.k})`);
   ok(h1.ex > hk0.ex, `gunship rockets explode (${h1.ex - hk0.ex} explosions, ${h1.kills - hk0.k} enemies killed)`);
+  ok((h1.played.heliLoop || 0) > 0 && (h1.played.minigun || 0) > 0 && (h1.played.rocketLaunch || 0) > 0, `gunship samples trigger (heliLoop ${h1.played.heliLoop || 0}, minigun ${h1.played.minigun || 0}, rocketLaunch ${h1.played.rocketLaunch || 0})`);
   await ev(() => __soa.step(32)); await wait(300);
   const h2 = await ev(() => ({ mode: G.mode, hidden: G.player.hidden, cd: G.player.heliCd }));
   ok(h2.mode === 'play' && !h2.hidden && h2.cd > 50, `gunship run ends after 30 s and you return to the soldier (cooldown ${h2.cd.toFixed(0)}s)`);

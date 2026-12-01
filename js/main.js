@@ -132,7 +132,7 @@ function updateDowned(dt) {
   $('giveUp').style.setProperty('--g', Math.min(1, p.giveUpT / 0.8));
   $('respawnAt').textContent = G.respawnPoint().name;
 }
-G.VERSION = 'v0.4.1';
+G.VERSION = 'v0.4.2';
 G.army.initial();
 G.world.cps[0].capturedAt = 0;
 G.player.x = 0; G.player.z = CP_DEFS[0].z - 10;

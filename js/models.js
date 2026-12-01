@@ -6,15 +6,19 @@ import * as THREE from 'three';
 import { GLTFLoader } from '../vendor/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from '../vendor/addons/utils/SkeletonUtils.js';
 import { KINDS } from './units.js';
+import { HELI_ASSETS } from './heli.js';
 
 const TIP = new THREE.Vector3(0, 0.05, 0.82); // rifle muzzle in hand_R local space
 
 export async function loadModels(G, man, base = 'assets/') {
-  const M = man.models || {}; if (!M.soldierAlly && !M.jet) return;
+  const M = man.models || {};
+  const heliFile = M.gunship || (HELI_ASSETS.model ? HELI_ASSETS.model.replace(/^assets\//, '') : null);
+  if (!M.soldierAlly && !M.jet && !M.tank && !heliFile) return;
   const loader = new GLTFLoader(), get = f => f ? loader.loadAsync(base + f).catch(e => { console.warn('model failed', f, e && e.message); return null; }) : null;
-  const [ally, enemy, jet, tank] = await Promise.all([get(M.soldierAlly), get(M.soldierEnemy), get(M.jet), get(M.tank)]);
+  const [ally, enemy, jet, tank, heli] = await Promise.all([get(M.soldierAlly), get(M.soldierEnemy), get(M.jet), get(M.tank), get(heliFile)]);
   if (tank) { G.tanks.setModel(tank); G.assetsLoaded.push('tankModel'); }
   if (jet) { G.jet.setModel(jet); G.assetsLoaded.push('jetModel'); }
+  if (heli) { G.heli.setModel(heli); G.assetsLoaded.push('gunshipModel'); }
   if (ally && enemy) { G.heroes = new HeroSoldiers(G, { ally, enemy }, G.opts.quality < 0.6 ? 5 : 10); G.renderer_soldiers.heroes = G.heroes.set; G.assetsLoaded.push('soldierModels'); }
 }
 

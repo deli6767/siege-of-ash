@@ -32,8 +32,10 @@ export const audio = {
   play(name, vol = 1, rate = 1) {
     const a = this.samples[name]; if (!this.ok || !a || !a.length) return false;
     const s = ctx.createBufferSource(); s.buffer = a[(Math.random() * a.length) | 0]; s.playbackRate.value = (name === 'victory' || name === 'defeat' || name === 'missileFlyby') ? rate : rate * (0.94 + Math.random() * 0.12);
-    const g = ctx.createGain(); g.gain.value = vol; s.connect(g); g.connect(master); s.start(); return true;
+    const g = ctx.createGain(); g.gain.value = vol; s.connect(g); g.connect(master); s.start(); this.trig(name); return true;
   },
+  // counts each successful sample trigger (one-shots and loops starting). tests use this to check Greg's gunship SFX.
+  trig(name) { this.played = this.played || {}; this.played[name] = (this.played[name] || 0) + 1; },
   get ok() { return !!ctx && !this.muted; },
   setMuted(m) { this.muted = m; if (master) master.gain.value = m ? 0 : 0.5; },
   noise({ dur = 0.2, type = 'lowpass', f = 1000, f2 = null, q = 1, vol = 0.5, a = 0.003, delay = 0 }) {
@@ -160,9 +162,11 @@ export const audio = {
     const a = this.samples[name]; if (!ctx || !a || !a.length) return false;
     let L = loops['s_' + name];
     if (!L) { const s = ctx.createBufferSource(); s.buffer = a[0]; s.loop = true; const g = ctx.createGain(); g.gain.value = 0; s.connect(g); g.connect(master); s.start(); L = loops['s_' + name] = { s, g }; }
-    L.g.gain.setTargetAtTime(this.muted ? 0 : level, ctx.currentTime, 0.08); return true;
+    L.g.gain.setTargetAtTime(this.muted ? 0 : level, ctx.currentTime, 0.08);
+    if (level > 0) this.trig(name);
+    return true;
   },
-  // ---- gunship (synth now; Greg's samples plug in by name: heliLoop, minigun, rocketLaunch)
+  // ---- gunship (Greg's samples plug in by name: heliLoop, minigun, rocketLaunch; synth is the fallback)
   heliRotor(level, pos = null) {
     if (!ctx) return; if (this.samples.heliLoop?.length) { this.sampleLoop('heliLoop', level * 0.8); return; }
     let H = loops.heli;

@@ -87,6 +87,15 @@
     ],
     "siren": [
       "audio/sfx_warning_siren.ogg"
+    ],
+    "heliLoop": [
+      "audio/sfx_heli_rotor_loop.ogg"
+    ],
+    "minigun": [
+      "audio/sfx_minigun.ogg"
+    ],
+    "rocketLaunch": [
+      "audio/sfx_rocket_launch.ogg"
     ]
   },
   "textures": {
@@ -134,6 +143,7 @@
     "soldierAlly": "models/mdl_soldier_ally.glb",
     "soldierEnemy": "models/mdl_soldier_enemy.glb",
     "jet": "models/mdl_jet.glb",
-    "tank": "models/mdl_tank_enemy.glb"
+    "tank": "models/mdl_tank_enemy.glb",
+    "gunship": "models/mdl_gunship.glb"
   }
 }

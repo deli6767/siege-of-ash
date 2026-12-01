@@ -10,10 +10,27 @@ import { BOUNDS } from './world.js';
 import { damageBuilding } from './fire.js';
 
 export const HELI_COOLDOWN = 90, HELI_TIME = 30;
-export const HELI_ASSETS = { model: null }; // e.g. 'assets/models/mdl_gunship.glb' once Greg delivers it
+export const HELI_ASSETS = { model: 'assets/models/mdl_gunship.glb' }; // procedural mesh + synth stay as fallback if the GLB or samples fail to load
 
 let HELI_GLTF = null;
 export function setHeliGltf(g) { HELI_GLTF = g; }
+// Group-local offsets of the rocket pods (after the 180° yaw). Used so rockets leave the pods even when the mesh isn't posed yet.
+let HELI_POD_L = null, HELI_POD_R = null;
+function cachePodOffsets(g) {
+  g.updateMatrixWorld(true);
+  const off = (node) => {
+    if (!node) return null;
+    const v = new THREE.Vector3();
+    node.getWorldPosition(v);
+    g.worldToLocal(v);
+    v.z -= 1.0; // spawn just ahead of the pod (group forward is -Z)
+    return v;
+  };
+  HELI_POD_L = off(g.userData.podL);
+  HELI_POD_R = off(g.userData.podR);
+  g.userData.podLOff = HELI_POD_L;
+  g.userData.podROff = HELI_POD_R;
+}
 function buildHeliProcedural() {
   const g = new THREE.Group();
   const hull = new THREE.MeshLambertMaterial({ color: 0x4a5236 }), dark = new THREE.MeshLambertMaterial({ color: 0x23261f }), glass = new THREE.MeshLambertMaterial({ color: 0x182430, emissive: 0x0b1620 });
@@ -35,14 +52,19 @@ function buildHeliProcedural() {
   const tail = new THREE.Group(); tail.position.set(0.2, 1.3, 8.1); g.add(tail);
   for (let i = 0; i < 2; i++) { const b = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.2, 0.22), dark); b.rotation.x = i * Math.PI / 2; tail.add(b); }
   for (const [x, c] of [[-2.6, 0xff2020], [2.6, 0x20ff40]]) add(new THREE.SphereGeometry(0.12, 6, 4), new THREE.MeshBasicMaterial({ color: c }), x, -0.25, 0.3);
-  g.userData = { rotor, tail, gun };
+  g.userData = { rotor, tail, gun, podL: null, podR: null };
+  HELI_POD_L = HELI_POD_R = null;
   return g;
 }
 export function buildHeliMesh() {
   if (!HELI_GLTF) return buildHeliProcedural();
   const g = new THREE.Group(), m = HELI_GLTF.scene.clone(true); m.rotation.y = Math.PI; g.add(m); // GLB faces +Z, ours faces -Z
   m.traverse(o => { if (o.isMesh) o.castShadow = true; });
-  g.userData = { rotor: m.getObjectByName('rotor_main'), tail: m.getObjectByName('rotor_tail'), gun: m.getObjectByName('gun') };
+  g.userData = {
+    rotor: m.getObjectByName('rotor_main'), tail: m.getObjectByName('rotor_tail'), gun: m.getObjectByName('gun'),
+    podL: m.getObjectByName('rocket_pod_L'), podR: m.getObjectByName('rocket_pod_R')
+  };
+  cachePodOffsets(g);
   return g;
 }
 export function newHeliState(p, G) {
@@ -102,10 +124,19 @@ export function heliFireGun(G, s, local) {
   if (Math.random() < 0.35) G.coop?.emitFx({ k: 'hit', x: r.point.x, y: r.point.y, z: r.point.z, n: 3 });
   return r;
 }
-export function heliFireRocket(G, s, local) {
+export function heliFireRocket(G, s, local, mesh) {
   const { o, dir } = heliAim(s), r = G.combat.hitscan(o, dir, 420, 'ally');
-  s.side = -(s.side || 1); const fx = -Math.sin(s.yaw), fz = -Math.cos(s.yaw), rx = Math.cos(s.yaw), rz = -Math.sin(s.yaw);
-  const pos = new THREE.Vector3(s.x + rx * 2.3 * s.side + fx * 1.2, s.y - 0.6, s.z + rz * 2.3 * s.side + fz * 1.2);
+  s.side = -(s.side || 1);
+  const off = (mesh && mesh.userData && (s.side > 0 ? mesh.userData.podROff : mesh.userData.podLOff)) || (s.side > 0 ? HELI_POD_R : HELI_POD_L);
+  let pos;
+  if (off) {
+    pos = off.clone();
+    pos.applyEuler(new THREE.Euler(s.tilt || 0, s.yaw, s.bank || 0, 'YXZ'));
+    pos.x += s.x; pos.y += s.y; pos.z += s.z;
+  } else {
+    const fx = -Math.sin(s.yaw), fz = -Math.cos(s.yaw), rx = Math.cos(s.yaw), rz = -Math.sin(s.yaw);
+    pos = new THREE.Vector3(s.x + rx * 2.3 * s.side + fx * 1.2, s.y - 0.6, s.z + rz * 2.3 * s.side + fz * 1.2);
+  }
   const d = r.point.clone().sub(pos).normalize(); d.x += rand(-0.012, 0.012); d.y += rand(-0.01, 0.01); d.z += rand(-0.012, 0.012); d.normalize();
   G.combat.launch('rocket', pos, d.multiplyScalar(115), 'jet');
   if (local) G.audio.rocket(); G.coop?.emitFx({ k: 'audio', id: 'missile', x: s.x, y: s.y, z: s.z });
@@ -145,7 +176,7 @@ export class Heli {
     poseHeliMesh(this.mesh, s);
     G.audio.heliRotor(1, this.mesh.position);
     for (let i = 0; i < r.gun; i++) heliFireGun(G, s, true);
-    for (let i = 0; i < r.rockets; i++) heliFireRocket(G, s, true);
+    for (let i = 0; i < r.rockets; i++) heliFireRocket(G, s, true, this.mesh);
     if (r.gun) G.muzzleT = 0.05;
     if (s.y - roofAt(G, s.x, s.z) < 22 && Math.random() < dt * 10) G.fx.dust(s.x + rand(-6, 6), 0.3, s.z + rand(-6, 6), 1.2); // rotor wash
     if (s.time <= 0) this.end();

@@ -1,6 +1,6 @@
 # Siege of Ash — asset pack
 
-Procedural pack for Smith's three.js game (batch 1: SFX, music, textures, sprites, UI; batch 2: jet/missile SFX, victory/defeat stings, rigged soldier models, jet model; batch 3: enemy tank model, tank/barrage/siren SFX). Use the `.ogg` files in the browser (the `.wav` masters stay in this folder for editing, but they are left out of `siege-assets.zip` to keep the download small). All sounds are synthesized (numpy + ffmpeg); none were recorded or heard by a person, so levels and timbre are a first guess.
+Procedural pack for Smith's three.js game (batch 1: SFX, music, textures, sprites, UI; batch 2: jet/missile SFX, victory/defeat stings, rigged soldier models, jet model; batch 3: enemy tank model, tank/barrage/siren SFX; batch 4: gunship model, rotor/minigun/rocket SFX). Use the `.ogg` files in the browser (the `.wav` masters stay in this folder for editing, but they are left out of `siege-assets.zip` to keep the download small). All sounds are synthesized (numpy + ffmpeg); none were recorded or heard by a person, so levels and timbre are a first guess.
 
 Sample rate: 44.1 kHz. Loops were highpassed at 20 Hz (circular, zero-phase) and DC-removed so the wrap is seamless in the WAV. Ogg/Vorbis may add a very small lossy bump at the loop point (~0.0003–0.002).
 
@@ -75,6 +75,23 @@ Suggested chains:
   2. `sfx_barrage_launch`: plain `THREE.Audio` (pre-panned stereo, distant) when the rockets fire.
   3. `sfx_barrage_incoming`: `PositionalAudio` at each impact point, started 2.5 s before impact (or `play(delay)`). Stagger 3–6 copies by 0.15–0.4 s with `playbackRate` 0.9–1.1 so they don't phase.
   4. `sfx_explosion_large` (or `_med`) at each impact, exactly when its incoming sound ends.
+
+### Batch 4 audio: gunship
+
+Same pipeline and QA as before. Synthesized only; nobody has listened to them.
+
+| File (use `.ogg` in-game) | What it is | Length | Channels | Loop | Ogg size |
+|---|---|---|---|---|---|
+| `sfx_heli_rotor_loop` | Rotor bed: 13 Hz two-blade "whop-whop" (52 pulses in 4 s, same rate as the game's synth LFO), low thump, mid air-chop, turbine stack (~210 Hz) with gentle FM, compressor hum, and light gearbox rattle locked to the blade pass. Built periodic (every partial and LFO lands on whole cycles), circular 20 Hz HP, DC-removed, then rotated so the loop point sits in the quietest spot. | 4.00 s | mono | **yes** | 46 KB |
+| `sfx_minigun` | Tight 7-round gatling burst at the game's 0.055 s fire interval: sharp mid-high cracks, short mechanical clacks, a light barrel-spin whir, almost no tail. Kept short so Smith's `play('minigun', …, 0.95–1.05)` retrigger with pitch variation stacks into a continuous stream instead of a muddy boom. | 0.42 s | mono | no | 10 KB |
+| `sfx_rocket_launch` | Pod rocket: ignition pop, low thump, rushing roar that thins as it leaves, a little rising rasp. Tighter than `sfx_missile_launch` (0.80 s vs 1.40 s) so a 4-round salvo at 0.13 s spacing stays readable. | 0.80 s | mono | no | 12 KB |
+
+QA: DC under 0.0002 on all three WAVs. Decoded OGG wrap step on the rotor loop is 0.019 (typical sample-to-sample step 0.024), so it shouldn't click; the wrap sits in a quieter but not silent part of a continuous whop bed, which is why the step is larger than the jet-engine loop's. RMS 0.13–0.14, peaks ≤ 0.88, matching the pack.
+
+Suggested hooks (these are the keys in `assets/manifest.json`; `audio.js` already looks them up by name):
+- `heliLoop` → `audio/sfx_heli_rotor_loop.ogg`. `heliRotor()` will `sampleLoop('heliLoop', level * 0.8)` in place of the synth. A `PositionalAudio` on the gunship (`setRefDistance(20)`) is even better if you wire it that way later; the sample itself is mono.
+- `minigun` → `audio/sfx_minigun.ogg`. Played from `minigun()` at volume 0.5 with `playbackRate` 0.95–1.05, retriggered as fast as the 45 ms debounce allows.
+- `rocketLaunch` → `audio/sfx_rocket_launch.ogg`. Played from `rocket()` at volume 0.7, rate 1.1, once per rocket in the salvo.
 
 ---
 
@@ -194,13 +211,59 @@ The clips never touch `turret` or `barrel`, so aiming code and clips can run tog
 
 ---
 
+### Batch 4 model: `mdl_gunship.glb`
+
+Low-poly olive-drab attack helicopter (tandem stepped cockpits, stub wings with rocket pods, chin minigun, skids, four-blade main and tail rotors). Written for the hooks in `heli.js`. A load test confirmed that spinning `rotor_main` about local Y and `rotor_tail` about local X leaves each hub at its node origin, and that the `gun` node sits at the procedural chin hook after the game's 180° Y. Procedural and flat-shaded; nobody has flown it in the game yet.
+
+- **Conventions:** Y-up, metres, nose faces **+Z**. Origin is mid-fuselage (same as the procedural stand-in), not on the skids. `heli.js` already does `m.rotation.y = Math.PI` because the in-game gunship faces −Z.
+- **Size:** airframe is **14.30 m** long (nose tip z = +5.10, tail fin z = −9.20). Including the gun barrels and tail-rotor disc the body is 15.05 m; the main-rotor tips push the overall AABB to 17.26 m long and 14.30 m across. Height from skid bottom (y = −1.57) to the tail-rotor tip is 4.45 m. Main rotor diameter is 14.30 m.
+- **Triangles: 2,858 total.** Airframe (fuselage, boom, wings, fin, skids, mast, canopies, lights): 1,466. Main rotor: 400. Tail rotor: 116. Chin gun: 300. Each rocket pod: 288 (×2).
+- **Materials** (fixed names): `heli_body` (olive drab), `heli_dark` (gunmetal: rotors, mast, engines, skids, gun, pods), `canopy` (dark glass, same as the jet), `marking` (tan side flashes, fin flash, wing-tip and blade-tip marks), `rocket` / `rocket_tip` (pale tubes with red noses, same as the jet missiles), `nav_red` / `nav_green` (emissive port/starboard wing-tip lights). Red is on +X (character left / port).
+
+**Node hierarchy:**
+
+```
+gunship                   (root; heli.js parents this and yaws it 180°)
+├─ airframe               (static hull, boom, wings, fin, skids, mast, canopies)
+├─ rotor_main             (pivot = mast top at (0, 1.80, 0.15); rotate .rotation.y)
+├─ rotor_tail             (pivot = starboard side of the fin at (−0.42, 1.62, −8.70); rotate .rotation.x)
+├─ gun                    (pivot = chin at (0, −1.15, +2.6); barrels along local +Z; rotate .rotation.x to pitch)
+├─ rocket_pod_L           (character left, +X, at (2.30, −0.60, −0.20))
+└─ rocket_pod_R           (character right, −X, at (−2.30, −0.60, −0.20))
+```
+
+After `m.rotation.y = Math.PI`, the gun lands at (0, −1.15, −2.6) in the group, which is the procedural stand-in's hook. The barrel's local +Z becomes in-game forward (−Z), so `ud.gun.rotation.x = clamp(s.aim + 0.3, −1.1, 0.2)` pitches it the right way (negative X = muzzle down). `rotor_main` and `rotor_tail` have identity rotations and geometry centred on their node origins, so the existing `poseHeliMesh` spin is clean.
+
+**Hook in game code:**
+
+```js
+// js/heli.js
+HELI_ASSETS.model = 'assets/models/mdl_gunship.glb';
+```
+
+```json
+// assets/manifest.json (sample keys audio.js already looks up)
+"heliLoop": ["audio/sfx_heli_rotor_loop.ogg"],
+"minigun": ["audio/sfx_minigun.ogg"],
+"rocketLaunch": ["audio/sfx_rocket_launch.ogg"]
+```
+
+**Limitations (honest):**
+- Low-poly, flat-shaded, no textures, no interior, no rotor-blur disc (the procedural stand-in had a translucent disc; this model does not, because the writer has no blended materials).
+- The rocket "tubes" are just noses peeking out of each pod, not separately hideable missile nodes.
+- No destroyed variant and no retracting gear. The skids are static.
+- The tail-rotor hub has a ~3 cm local-X bias (a small cap on the outer face), which is invisible at game distance and does not walk the pivot when it spins.
+- Main rotor has no coning / collective; it only spins about Y.
+
+---
+
 ## Previews
 
 | File | What it is |
 |---|---|
 | `preview_textures.png` | Contact sheet of all 10 tileable textures |
 | `preview_sprites.png` | Atlas strips plus muzzle, bullet hole, and UI icons |
-| `preview_models.png` | Batch 2: both soldiers in every clip (rendered from the GLB data with a CPU skinning check), plus the jet from 5 angles, plus the enemy tank (front 3/4, side, rear 3/4, top, and turret yawed 60° with the barrel raised 15° to show the pivots) |
+| `preview_models.png` | Batch 2: both soldiers in every clip (rendered from the GLB data with a CPU skinning check), plus the jet from 5 angles, plus the enemy tank (front 3/4, side, rear 3/4, top, and turret yawed 60° with the barrel raised 15° to show the pivots), plus the gunship (front 3/4, side, rear 3/4, top, and rotors spun with the chin gun pitched down 25° to show the pivots) |
 
 ---
 
@@ -370,3 +433,14 @@ function fireTank(t) {
 ```
 
 `getWorldDirection` on a non-camera `Object3D` returns its local +Z in world space, which for `barrel_tip` is the firing direction. Call `root.updateMatrixWorld()` first if you aimed this frame before the renderer updated the matrices.
+
+**Gunship (batch 4).** Plain `.clone()` is fine (not skinned). `heli.js` already looks up `rotor_main`, `rotor_tail` and `gun` by name and spins / aims them; just point the hook at the file:
+
+```js
+import { HELI_ASSETS } from './heli.js';
+HELI_ASSETS.model = 'assets/models/mdl_gunship.glb';
+// then load with GLTFLoader and pass the gltf to Heli.setModel(gltf)
+// (or whatever loader path already feeds setHeliGltf / setModel).
+```
+
+The GLB faces +Z; `buildHeliMesh()` already yaws it 180° so it faces the game's −Z. Do not pre-rotate the file. Audio keys `heliLoop`, `minigun` and `rocketLaunch` (see Batch 4 audio above) replace the synth automatically once they are listed in `assets/manifest.json`.
